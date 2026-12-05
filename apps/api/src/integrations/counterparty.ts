@@ -716,7 +716,9 @@ export async function fetchRecoveryPools(): Promise<
     for (;;) {
       const suffix = cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`;
       const data: { result: CpPool[]; next_cursor: string | number | null } =
-        await get(`/pools?limit=1000&verbose=true${suffix}`);
+        // Recovery only needs asset names and raw reserves. Verbose asset
+        // metadata can push even a short pool list past Core's response cap.
+        await get(`/pools?limit=100&verbose=false${suffix}`);
       if (!Array.isArray(data.result) || !("next_cursor" in data)) throw new Error("Incomplete pool listing");
       for (const pool of data.result) {
         if (typeof pool.asset_a !== "string" || typeof pool.asset_b !== "string"

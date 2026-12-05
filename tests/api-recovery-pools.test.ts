@@ -13,6 +13,7 @@ it("exhausts pool pages before establishing absence and preserves raw reserves",
   const { fetchRecoveryPools } = await import("#api/integrations/counterparty");
   const result = await fetchRecoveryPools();
   expect(result).toEqual({ known: true, pools: new Map([["TOKEN", pool]]) });
+  expect(new URL(fetch.mock.calls[0]![0]).searchParams.get("verbose")).toBe("false");
   expect(new URL(fetch.mock.calls[1]![0]).searchParams.get("cursor")).toBe("0");
 });
 
