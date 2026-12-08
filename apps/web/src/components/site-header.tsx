@@ -31,18 +31,18 @@ const LINKS = [
  *  what you came to do on the left, what you look up on the right.
  *
  *  Docs is not here. It is the longest word of the four in most languages
- *  (Documentación, Документація, ドキュメント) and the least urgent: nobody
+ *  (DocumentaciÃ³n, Ð”Ð¾ÐºÑƒÐ¼ÐµÐ½Ñ‚Ð°Ñ†Ñ–Ñ, ãƒ‰ã‚­ãƒ¥ãƒ¡ãƒ³ãƒˆ) and the least urgent: nobody
  *  arrives needing the specification, and the people who do want it will
  *  find it. Dropping one item buys every language the room the English row
- *  never needed, and it still has two homes — the phone menu and the
- *  footer — so nothing became unreachable. */
+ *  never needed, and it still has two homes â€” the phone menu and the
+ *  footer â€” so nothing became unreachable. */
 const SECONDARY = [
   { href: "/activity", label: msg("Activity") },
   { href: "/stats", label: msg("Stats") },
   { href: "/faq", label: msg("FAQ") },
 ];
 
-/** Both chips are links in the header rather than in this row — but the phone
+/** Both chips are links in the header rather than in this row â€” but the phone
  *  menu still needs them as destinations, since a chip is a teaser and the
  *  menu is the actual index of the site. Rewards especially: on a phone the
  *  chip is the ONLY way to reach it, and the chip stands aside whenever
@@ -108,10 +108,10 @@ export function SiteHeader() {
             {/* Matches the favicon, so the tab and the header read as the same
                 site at a glance. aria-hidden because the wordmark beside it
                 already says the name. */}
-            <span aria-hidden>🎉</span>
+            <span aria-hidden>ðŸŽ‰</span>
             {/* One flex item, not two. A bare text node beside a span becomes
                 its own anonymous flex item, so the row's gap was landing
-                between XCP and .FUN — it reads as a domain, so it can't. */}
+                between XCP and .FUN â€” it reads as a domain, so it can't. */}
             <span>
               XCP<span className="text-purple-600 dark:text-purple-400">.FUN</span>
             </span>
@@ -134,7 +134,7 @@ export function SiteHeader() {
         <div className={`flex shrink-0 items-center gap-2 text-sm font-medium text-gray-600 dark:text-gray-400 min-[360px]:gap-4 ${layout === "tight-nav" ? "nav:gap-3 min-[1340px]:gap-4" : ""}`}>
           {/* Telegram uses its icon on phones and in translated headers.
               Status chips take turns here to leave room for the menu. */}
-          <span className={`flex items-center gap-1 min-[360px]:gap-2 nav:hidden ${process.env.NEXT_PUBLIC_CASATOOKAN_ENABLED === "true" ? "max-sm:hidden" : ""}`}>
+          <span className={`flex items-center gap-1 min-[360px]:gap-2 nav:hidden ${process.env.NEXT_PUBLIC_CASATOOKAN_ENABLED !== "false" ? "max-sm:hidden" : ""}`}>
             {queued ? <MempoolChip className="max-[360px]:gap-1 max-[360px]:px-2" /> : <RewardsChip />}
             <TelegramChip />
           </span>
@@ -148,7 +148,7 @@ export function SiteHeader() {
           <div className="hidden nav:block min-[1340px]:hidden">
             <LanguageSwitch compact />
           </div>
-          <div className={process.env.NEXT_PUBLIC_CASATOOKAN_ENABLED === "true" ? "" : "hidden nav:block"}>
+          <div className={process.env.NEXT_PUBLIC_CASATOOKAN_ENABLED !== "false" ? "" : "hidden nav:block"}>
             <HeaderWallet />
           </div>
           <MobileMenu />
@@ -160,8 +160,8 @@ export function SiteHeader() {
 
 /**
  * The phone's navigation. Radix supplies the behaviour a hand-rolled menu
- * usually gets wrong — focus trapping, Escape, arrow keys, closing on outside
- * click, and the aria-expanded wiring — while the responsive decision of when
+ * usually gets wrong â€” focus trapping, Escape, arrow keys, closing on outside
+ * click, and the aria-expanded wiring â€” while the responsive decision of when
  * to show it stays a plain Tailwind breakpoint.
  */
 function MobileMenu() {
@@ -192,7 +192,7 @@ function MobileMenu() {
           sideOffset={8}
           collisionPadding={12}
           // w-48 is what the longest language name needs on its row before it
-          // truncates: 繁體中文（香港）. The submenu is the same width and
+          // truncates: ç¹é«”ä¸­æ–‡ï¼ˆé¦™æ¸¯ï¼‰. The submenu is the same width and
           // overlaps this menu when it opens, because 390px will not hold two
           // side by side and a covered parent reads better than a clipped
           // name. max-h is Radix's own measurement of the room below the
