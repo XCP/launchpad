@@ -160,8 +160,8 @@ export function SiteHeader() {
 
 /**
  * The phone's navigation. Radix supplies the behaviour a hand-rolled menu
- * usually gets wrong â€” focus trapping, Escape, arrow keys, closing on outside
- * click, and the aria-expanded wiring â€” while the responsive decision of when
+ * usually gets wrong — focus trapping, Escape, arrow keys, closing on outside
+ * click, and the aria-expanded wiring — while the responsive decision of when
  * to show it stays a plain Tailwind breakpoint.
  */
 function MobileMenu() {
@@ -192,7 +192,7 @@ function MobileMenu() {
           sideOffset={8}
           collisionPadding={12}
           // w-48 is what the longest language name needs on its row before it
-          // truncates: ç¹é«”ä¸­æ–‡ï¼ˆé¦™æ¸¯ï¼‰. The submenu is the same width and
+          // truncates: 繁體中文（香港）. The submenu is the same width and
           // overlaps this menu when it opens, because 390px will not hold two
           // side by side and a covered parent reads better than a clipped
           // name. max-h is Radix's own measurement of the room below the
