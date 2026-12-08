@@ -1312,5 +1312,7 @@
   "Time range": "Період",
   "Tokens removed": "Вилучено токенів",
   "Trading": "Торгівля",
-  "Trading, burns and minting across XCP-69.": "Торгівля, спалювання та мінтинг у XCP-69."
+  "Trading, burns and minting across XCP-69.": "Торгівля, спалювання та мінтинг у XCP-69.",
+  "Use a wallet that supports image inscriptions, or launch with a hosted image.": "Використовуйте гаманець із підтримкою запису зображень у блокчейн або запустіть токен із зображенням на сервері.",
+  "Connect a wallet that supports this inscription reveal to finish the launch.": "Підключіть гаманець із підтримкою розкриття цього запису, щоб завершити запуск."
 }

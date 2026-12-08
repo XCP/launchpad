@@ -1312,5 +1312,7 @@
   "Time range": "Período",
   "Tokens removed": "Tokens retirados",
   "Trading": "Trading",
-  "Trading, burns and minting across XCP-69.": "Trading, quemas y acuñación en XCP-69."
+  "Trading, burns and minting across XCP-69.": "Trading, quemas y acuñación en XCP-69.",
+  "Use a wallet that supports image inscriptions, or launch with a hosted image.": "Usa una billetera compatible con inscripciones de imágenes o lanza con una imagen alojada.",
+  "Connect a wallet that supports this inscription reveal to finish the launch.": "Conecta una billetera compatible con la revelación de esta inscripción para finalizar el lanzamiento."
 }

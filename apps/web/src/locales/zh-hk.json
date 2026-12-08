@@ -1312,5 +1312,7 @@
   "Time range": "時間範圍",
   "Tokens removed": "移除的代幣",
   "Trading": "交易",
-  "Trading, burns and minting across XCP-69.": "XCP-69的交易、銷燬與鑄造活動。"
+  "Trading, burns and minting across XCP-69.": "XCP-69的交易、銷燬與鑄造活動。",
+  "Use a wallet that supports image inscriptions, or launch with a hosted image.": "請使用支援圖片銘文的錢包，或使用託管圖片發行。",
+  "Connect a wallet that supports this inscription reveal to finish the launch.": "請連接支援此銘文揭示交易的錢包以完成發行。"
 }

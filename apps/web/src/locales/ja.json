@@ -1312,5 +1312,7 @@
   "Time range": "期間",
   "Tokens removed": "除去されたトークン",
   "Trading": "取引",
-  "Trading, burns and minting across XCP-69.": "XCP-69全体の取引、バーン、ミント。"
+  "Trading, burns and minting across XCP-69.": "XCP-69全体の取引、バーン、ミント。",
+  "Use a wallet that supports image inscriptions, or launch with a hosted image.": "画像のインスクリプションに対応したウォレットを使うか、ホストされた画像でローンチしてください。",
+  "Connect a wallet that supports this inscription reveal to finish the launch.": "このインスクリプションのリビールに対応したウォレットを接続して、ローンチを完了してください。"
 }

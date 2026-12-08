@@ -20,7 +20,7 @@
     "@noble/hashes": "^1.8.2",
     "@scure/base": "^2.4.0",
     "@scure/btc-signer": "^2.4.1",
-    "@xcp/wallet-sdk": "github:XCP/wallet-sdk#5a056ce83dc3a999f9384a7cb625094471d19c91",
+    "@xcp/wallet-sdk": "github:XCP/wallet-sdk#v0.6.0",
     "babel-plugin-react-compiler": "^1.0.0",
     "next": "16.5.1",
     "radix-ui": "^1.8.4",

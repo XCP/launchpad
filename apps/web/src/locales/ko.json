@@ -1312,5 +1312,7 @@
   "Time range": "기간",
   "Tokens removed": "제거된 토큰",
   "Trading": "거래",
-  "Trading, burns and minting across XCP-69.": "XCP-69의 거래, 소각 및 민팅 활동."
+  "Trading, burns and minting across XCP-69.": "XCP-69의 거래, 소각 및 민팅 활동.",
+  "Use a wallet that supports image inscriptions, or launch with a hosted image.": "이미지 인스크립션을 지원하는 지갑을 사용하거나 호스팅된 이미지로 출시하세요.",
+  "Connect a wallet that supports this inscription reveal to finish the launch.": "출시를 완료하려면 이 인스크립션의 리빌을 지원하는 지갑을 연결하세요."
 }
