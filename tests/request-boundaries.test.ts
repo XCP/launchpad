@@ -106,4 +106,13 @@ describe("upload and session request boundaries", () => {
     expect((await session(request(body))).status).toBe(403);
     expect(read).not.toHaveBeenCalled();
   });
+
+  it("refuses cross-origin metadata uploads before reading body or storage", async () => {
+    vi.mocked(sameOrigin).mockReturnValue(false);
+    const read = vi.fn();
+    const body = new ReadableStream({ pull() { read(); } }, { highWaterMark: 0 });
+    expect((await upload(request(body))).status).toBe(403);
+    expect(read).not.toHaveBeenCalled();
+    expect(getMetadataBucket).not.toHaveBeenCalled();
+  });
 });

@@ -55,7 +55,7 @@ export class ChatRoom extends DurableObject<Env> {
       return new Response("chat disabled", { status: 503 });
     }
     if (request.method !== "GET") return new Response("method not allowed", { status: 405 });
-    if (request.headers.get("Upgrade") !== "websocket") return new Response("expected a websocket upgrade", { status: 426 });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return new Response("expected a websocket upgrade", { status: 426 });
     if (this.readers().length >= CHAT_MAX_CONNECTIONS) return new Response("chat busy", { status: 503, headers: { "Retry-After": "30" } });
 
     this.ctx.storage.transactionSync(() => this.pruneExpired(Date.now()));

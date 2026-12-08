@@ -199,10 +199,22 @@ app.post("/admin/announce-test", async (c) => {
 // forward, not a Hono-handled response: the DO does the WebSocket upgrade
 // handshake itself.
 app.get("/ws/launches/:asset", (c) => {
-  if (c.req.header("Upgrade") !== "websocket") {
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
     return c.text("expected a websocket upgrade", 426);
   }
+  // Never let public WebSocket callers trigger the cron-only nudge path or
+  // spawn/poison Durable Objects with malformed asset names or tx hashes.
+  if (c.req.query("nudge") !== undefined) {
+    return c.text("invalid request", 400);
+  }
   const asset = c.req.param("asset").toUpperCase();
+  if (!/^[A-Z0-9]{4,12}$/.test(asset)) {
+    return c.text("invalid asset", 400);
+  }
+  const fm = c.req.query("fm");
+  if (!fm || !/^[a-fA-F0-9]{64}$/.test(fm)) {
+    return c.text("invalid fm", 400);
+  }
   const id = c.env.LAUNCH_ROOM.idFromName(asset);
   const stub = c.env.LAUNCH_ROOM.get(id);
   return stub.fetch(c.req.raw);
@@ -211,7 +223,7 @@ app.get("/ws/launches/:asset", (c) => {
 // Site-wide "how many tabs have this open right now" — one fixed room, every
 // page connects to the same instance.
 app.get("/ws/presence", (c) => {
-  if (c.req.header("Upgrade") !== "websocket") {
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
     return c.text("expected a websocket upgrade", 426);
   }
   const id = c.env.SITE_PRESENCE.idFromName("global");
@@ -223,7 +235,7 @@ app.get("/ws/presence", (c) => {
 // same-account DO binding used by the web worker's authenticated POST route.
 app.get("/ws/chat", (c) => {
   if (c.env.CHAT_ENABLED !== "true") return c.text("chat disabled", 503);
-  if (c.req.header("Upgrade") !== "websocket") return c.text("expected a websocket upgrade", 426);
+  if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") return c.text("expected a websocket upgrade", 426);
   return c.env.CHAT_ROOM.get(c.env.CHAT_ROOM.idFromName("global")).fetch(c.req.raw);
 });
 

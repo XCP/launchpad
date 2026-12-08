@@ -46,6 +46,8 @@ const MAX_PAGE = 100;
 const MAX_OFFSET = 100_000;
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), hi);
+const boundedInt = (raw: string | undefined, fallback: number, lo: number, hi: number) =>
+  clamp(Math.trunc(Number(raw ?? fallback)) || fallback, lo, hi);
 
 /**
  * The launch index, in two modes.
@@ -69,8 +71,8 @@ launchesRoute.get("/v2/launches", async (c) => {
     if (!isLaunchPhase(phase)) {
       return c.json({ error: `unknown phase '${phase}'` }, 400);
     }
-    const limit = clamp(Number(c.req.query("limit") ?? 24) || 24, 1, MAX_PAGE);
-    const offset = clamp(Number(c.req.query("offset") ?? 0) || 0, 0, MAX_OFFSET);
+    const limit = boundedInt(c.req.query("limit"), 24, 1, MAX_PAGE);
+    const offset = boundedInt(c.req.query("offset"), 0, 0, MAX_OFFSET);
     const sort = c.req.query("sort");
     const unmintedBy = c.req.query("unminted_by")?.trim() || undefined;
     // The tip, for `sort=pace` — the only ordering that is a rate and so the
@@ -101,7 +103,7 @@ launchesRoute.get("/v2/launches", async (c) => {
     return J(c, { result: rows, result_count: rows.length, total, limit, offset, king }, 60);
   }
 
-  const perPhase = Math.min(Number(c.req.query("per_phase") ?? 12) || 12, 50);
+  const perPhase = boundedInt(c.req.query("per_phase"), 12, 1, 50);
   const result = await listLaunches(c.env.DB, perPhase);
   return J(c, { result, result_count: result.length }, 60);
 });
@@ -293,12 +295,12 @@ launchesRoute.get("/v2/launches/by/:source", async (c) => {
 // The rewards leaderboard: who has minted, most first. Counted per mint
 // TRANSACTION, which is the unit the reward is paid in.
 launchesRoute.get("/v2/minters", async (c) => {
-  const limit = Math.min(Number(c.req.query("limit") ?? 25) || 25, 100);
+  const limit = boundedInt(c.req.query("limit"), 25, 1, 100);
   const source = c.req.query("source") || undefined;
   // Offset paging for the leaderboard. The aggregate scans the same rows
   // whatever the offset, so a deep page costs what page one costs — and the
   // 60s cache means D1 sees each (limit, offset) at most once a minute.
-  const offset = Math.min(Math.max(0, Number(c.req.query("offset") ?? 0) || 0), 100_000);
+  const offset = boundedInt(c.req.query("offset"), 0, 0, MAX_OFFSET);
   const result = await minterEarnings(c.env.DB, limit, source, offset);
   return J(c, { result, result_count: result.length }, 60);
 });
@@ -329,8 +331,8 @@ launchesRoute.get("/v2/launches/:asset", async (c) => {
 // An address's trades on XCP-69 assets, for positions and PnL.
 launchesRoute.get("/v2/events/by/:source", async (c) => {
   const source = c.req.param("source");
-  const limit = Math.min(Number(c.req.query("limit") ?? 500) || 500, 2000);
-  const offset = Math.min(Math.max(0, Number(c.req.query("offset") ?? 0) || 0), 100_000);
+  const limit = boundedInt(c.req.query("limit"), 500, 1, 2000);
+  const offset = boundedInt(c.req.query("offset"), 0, 0, MAX_OFFSET);
   const result = await getEventsBySource(c.env.DB, source, limit, offset);
   return J(c, {
     result,
@@ -359,8 +361,8 @@ launchesRoute.get("/v2/addresses/:source/summary", async (c) => {
 // An address's own mints across every launch — the profile activity feed.
 launchesRoute.get("/v2/mints/by/:source", async (c) => {
   const source = c.req.param("source");
-  const limit = Math.min(Number(c.req.query("limit") ?? 200) || 200, 1000);
-  const offset = Math.min(Math.max(0, Number(c.req.query("offset") ?? 0) || 0), 100_000);
+  const limit = boundedInt(c.req.query("limit"), 200, 1, 1000);
+  const offset = boundedInt(c.req.query("offset"), 0, 0, MAX_OFFSET);
   const result = await getMintsBySource(c.env.DB, source, limit, offset);
   return J(c, {
     result,
@@ -379,7 +381,7 @@ launchesRoute.get("/v2/candles/:asset", async (c) => {
   if (!RESOLUTIONS.has(resolution)) {
     return c.json({ error: `unknown resolution '${resolution}'` }, 400);
   }
-  const limit = Math.min(Number(c.req.query("limit") ?? 500) || 500, 2000);
+  const limit = boundedInt(c.req.query("limit"), 500, 1, 2000);
   const result = await getCandles(c.env.DB, asset, resolution, limit);
   return J(c, { result, result_count: result.length, resolution, scale: "100000000" }, 60);
 });
@@ -388,7 +390,7 @@ launchesRoute.get("/v2/launches/:asset/minters", async (c) => {
   const asset = c.req.param("asset").toUpperCase();
   const launch = await getLaunch(c.env.DB, asset);
   if (!launch) return J(c, { result: [] }, 15);
-  const limit = Math.min(Number(c.req.query("limit") ?? 200) || 200, 1000);
+  const limit = boundedInt(c.req.query("limit"), 200, 1, 1000);
   const result = await listMinters(c.env.DB, launch.tx_hash, limit);
   return J(c, { result, result_count: result.length }, 15);
 });

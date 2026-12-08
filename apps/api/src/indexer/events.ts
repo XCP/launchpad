@@ -297,6 +297,7 @@ const INSERT_CHUNK = 100;
  * progress instead of risking a loop that repeats forever.
  */
 const FIRST_RUNS_PER_TICK = 1;
+const MAX_FIRST_RUN_ATTEMPTS = 3;
 
 const cursorKey = (asset: string) => `events_hw:${asset}`;
 const poolRevisionKey = (asset: string) => `events_pool:${asset}`;
@@ -365,7 +366,8 @@ export async function syncAssetEvents(
   );
 
   let inserted = 0;
-  let firstRuns = 0;
+  let firstRunsCompleted = 0;
+  let firstRunAttempts = 0;
 
   for (const target of targets) {
     const known = cursors.get(cursorKey(target.asset));
@@ -376,11 +378,14 @@ export async function syncAssetEvents(
     // unchanged reserve and would otherwise never be indexed at all.
     if (!firstRun && !poolNeedsSync(target) && !bookChanged.has(target.asset)) continue;
     if (firstRun) {
-      if (firstRuns >= FIRST_RUNS_PER_TICK) {
+      if (
+        firstRunsCompleted >= FIRST_RUNS_PER_TICK ||
+        firstRunAttempts >= MAX_FIRST_RUN_ATTEMPTS
+      ) {
         progress.deferred++;
         continue; // next tick takes it
       }
-      firstRuns += 1;
+      firstRunAttempts += 1;
     }
 
     const sinceBlock = firstRun ? 0 : known;
@@ -537,6 +542,7 @@ export async function syncAssetEvents(
         WHERE chain_state.value IS NOT excluded.value`)
         .bind(poolRevisionKey(target.asset), target.poolRevision).run();
     }
+    if (firstRun) firstRunsCompleted += 1;
   }
 
   return inserted;

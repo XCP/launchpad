@@ -70,7 +70,7 @@ const edgeCache: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   // clone() because a body can only be read once, and the caller still needs
   // it. waitUntil so filling the cache never delays the response that filled
   // it.
-  c.executionCtx.waitUntil(cache.put(c.req.raw, res.clone()));
+  c.executionCtx.waitUntil(cache.put(c.req.raw, res.clone()).catch(() => undefined));
 };
 
 export const router = (): ReadApp => {

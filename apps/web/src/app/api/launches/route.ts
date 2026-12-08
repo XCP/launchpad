@@ -53,7 +53,7 @@ async function assetHasRealFairminter(asset: string): Promise<boolean> {
   try {
     const res = await fetch(
       `${COUNTERPARTY_API_BASE}/assets/${asset}/fairminters?limit=100&verbose=true`,
-      { cache: "no-store" },
+      { cache: "no-store", signal: AbortSignal.timeout(8_000) },
     );
     if (!res.ok) {
       await discard(res);
@@ -96,7 +96,7 @@ async function fetchRealFairminter(
   try {
     const res = await fetch(
       `${COUNTERPARTY_API_BASE}/assets/${asset}/fairminters?limit=100&verbose=true`,
-      { cache: "no-store" },
+      { cache: "no-store", signal: AbortSignal.timeout(8_000) },
     );
     if (!res.ok) {
       await discard(res);
@@ -135,6 +135,9 @@ function parseVerification(raw: FormDataEntryValue | null): ConnectionProof["ver
 }
 
 export async function POST(request: Request) {
+  if (!sameOrigin(request)) {
+    return NextResponse.json({ error: "Cross-origin request refused" }, { status: 403 });
+  }
   let form: FormData;
   try {
     form = await boundedFormData(request, MAX_UPLOAD_BODY_BYTES);
@@ -194,10 +197,7 @@ export async function POST(request: Request) {
   }
 
   const imageBytes = await image.arrayBuffer();
-  const digest = await crypto.subtle.digest("SHA-256", imageBytes);
-  const imageHash = Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  const imageHash = await sha256Hex(imageBytes);
 
   await bucket.put(`i/${asset}`, imageBytes, {
     httpMetadata: { contentType: image.type },
@@ -231,6 +231,10 @@ export async function POST(request: Request) {
   await bucket.put(`j/${asset}`, json, {
     httpMetadata: { contentType: "application/json" },
   });
+  await purgeMetadataCache([
+    `/j/${encodeURIComponent(asset)}.json`,
+    `/i/${encodeURIComponent(asset)}`,
+  ]);
 
   return NextResponse.json({ json_url: metadataJsonUrl(asset) });
 }
@@ -347,6 +351,7 @@ export async function PUT(request: Request) {
   // not a session: whoever owns the asset now curates its metadata.
   const assetRes = await fetch(`${COUNTERPARTY_API_BASE}/assets/${asset}`, {
     cache: "no-store",
+    signal: AbortSignal.timeout(8_000),
   });
   if (!assetRes.ok) {
     await discard(assetRes);

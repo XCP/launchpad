@@ -58,6 +58,8 @@ export async function GET(
           "content-type": image.contentType ?? "image/png",
           "cache-control": cacheControl,
           "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox",
           "x-metadata-cache": image.cacheStatus,
           ...(validator ? { etag: validator } : {}),
         },
@@ -75,6 +77,8 @@ export async function GET(
           "content-type": object.httpMetadata?.contentType ?? "image/png",
           "cache-control": cacheControl,
           "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox",
         },
       });
     }
@@ -83,7 +87,7 @@ export async function GET(
   try {
     // Server-side proxy: a stalled CDN holds this Worker invocation open, and
     // the catch that falls back to our own copy only runs on a settled failure.
-    const cdn = await fetch(`${CDN_BASE}/img/full/${asset}`, {
+    const cdn = await fetch(`${CDN_BASE}/img/full/${encodeURIComponent(asset)}`, {
       signal: AbortSignal.timeout(6_000),
     });
     if (cdn.ok && cdn.headers.get("x-cdn-placeholder") !== "1") {
@@ -92,6 +96,8 @@ export async function GET(
           "content-type": cdn.headers.get("content-type") ?? "image/png",
           "cache-control": "public, max-age=3600",
           "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox",
         },
       });
     }

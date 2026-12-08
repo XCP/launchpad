@@ -23,11 +23,14 @@ async function fetchTicker(): Promise<{ xcp: number | null; btc: number | null }
       signal: AbortSignal.timeout(6_000),
       cf: { cacheTtl: 600, cacheEverything: true },
     });
-    if (!res.ok) return { xcp: null, btc: null };
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return { xcp: null, btc: null };
+    }
     const body = (await res.json()) as {
       result?: { xcp?: { usd?: unknown }; btc?: { usd?: unknown } };
     };
-    const num = (v: unknown) => (typeof v === "number" && v > 0 ? v : null);
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
     return { xcp: num(body.result?.xcp?.usd), btc: num(body.result?.btc?.usd) };
   } catch {
     return { xcp: null, btc: null };
@@ -67,7 +70,10 @@ export async function fetchXcpUsdHistory(): Promise<DailyXcpUsd[]> {
       signal: AbortSignal.timeout(6_000),
       cf: { cacheTtl: 900, cacheEverything: true },
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return [];
+    }
     const body = (await res.json()) as {
       result?: { history?: { day?: unknown; usd?: unknown }[] };
     };

@@ -21,9 +21,12 @@
     "migrate:api:remote": "npm run migrate:remote --workspace apps/api"
   },
   "devDependencies": {
-    "@scure/bip32": "^2.3.0",
+    "@scure/bip32": "^2.4.0",
     "esbuild": "0.28.2",
-    "happy-dom": "20.14.0",
-    "vitest": "^4.1.10"
+    "happy-dom": "21.0.4",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "terser": "^5.51.4"
   }
 }

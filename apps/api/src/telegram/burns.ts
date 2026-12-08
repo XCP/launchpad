@@ -25,9 +25,15 @@ const SUPPLY_SEED_KEY = "burned_supply_from_chain_events_seeded";
 export const BURN_RESCAN_KEY = "telegram_burn_rescan_from_block";
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
+// A post-rollback rescan may span weeks of chain-wide destructions; use
+// Counterparty's 1,000-row page size and the same 50-page ceiling as
+// fetchAllAssetDestructions so recovery cannot permanently wedge.
+const RESCAN_PAGE_SIZE = 1_000;
+const MAX_RESCAN_PAGES = 50;
 
 export interface BurnAnnouncement {
   key: string;
+  block: number;
   a: Announcement;
 }
 
@@ -51,9 +57,10 @@ async function readBack<T>(
   reached: (row: T) => boolean,
   take: (row: T) => void,
   what: string,
+  maxPages = MAX_PAGES,
 ): Promise<void> {
   let cursor: number | undefined;
-  for (let pageNumber = 0; pageNumber < MAX_PAGES; pageNumber++) {
+  for (let pageNumber = 0; pageNumber < maxPages; pageNumber++) {
     const page = await fetchPage(cursor);
     let done = false;
     for (const row of page.result) {
@@ -138,26 +145,70 @@ async function recordBurns(db: D1Database, rows: IndexedBurn[]): Promise<void> {
   }
 }
 
-/** Replace every indexed launch's burn amount with confirmed SENDs to the
+/** Replace indexed launches' burn amounts with confirmed SENDs to the
  * canonical address plus explicit ASSET_DESTRUCTION events recorded for that
- * incarnation. A canonical-address balance is not evidence of either. */
-export async function reconcileBurnedSupply(db: D1Database): Promise<void> {
+ * incarnation. A canonical-address balance is not evidence of either.
+ *
+ * Delta-guarded so unchanged rows incur zero D1 writes, and optionally scoped
+ * to the specific assets touched by the current scan. */
+export async function reconcileBurnedSupply(
+  db: D1Database,
+  assets?: string[],
+): Promise<void> {
   // Keep the sum inside SQLite's exact int64 arithmetic. The tx-index clause
   // matters when a ticker is relaunched: burns that cleared the old issuance
   // cannot reduce the new launch's 100M supply.
-  await db.prepare(
-    `UPDATE launches
-        SET burned_quantity = CAST(COALESCE((
-          SELECT SUM(CAST(token_burns.quantity AS INTEGER))
-            FROM token_burns
-           WHERE token_burns.asset = launches.asset
-             AND token_burns.tx_index > launches.tx_index
-        ), 0) AS TEXT)`,
-  ).run();
+  if (assets !== undefined) {
+    const unique = [...new Set(assets)];
+    for (let i = 0; i < unique.length; i += 50) {
+      const chunk = unique.slice(i, i + 50);
+      const placeholders = chunk.map((_, n) => `?${n + 1}`).join(", ");
+      await db
+        .prepare(
+          `UPDATE launches
+              SET burned_quantity = totals.next_burned
+             FROM (
+               SELECT l.tx_hash,
+                      CAST(COALESCE((
+                        SELECT SUM(CAST(b.quantity AS INTEGER))
+                          FROM token_burns b
+                         WHERE b.asset = l.asset
+                           AND b.tx_index > l.tx_index
+                      ), 0) AS TEXT) AS next_burned
+                 FROM launches l
+                WHERE l.asset IN (${placeholders})
+             ) AS totals
+            WHERE launches.tx_hash = totals.tx_hash
+              AND launches.burned_quantity IS NOT totals.next_burned`,
+        )
+        .bind(...chunk)
+        .run();
+    }
+  } else {
+    await db
+      .prepare(
+        `UPDATE launches
+            SET burned_quantity = totals.next_burned
+           FROM (
+             SELECT l.tx_hash,
+                    CAST(COALESCE((
+                      SELECT SUM(CAST(b.quantity AS INTEGER))
+                        FROM token_burns b
+                       WHERE b.asset = l.asset
+                         AND b.tx_index > l.tx_index
+                    ), 0) AS TEXT) AS next_burned
+               FROM launches l
+           ) AS totals
+          WHERE launches.tx_hash = totals.tx_hash
+            AND launches.burned_quantity IS NOT totals.next_burned`,
+      )
+      .run();
+  }
   await db
     .prepare(
       `INSERT INTO chain_state (key, value) VALUES (?1, '1')
-       ON CONFLICT(key) DO UPDATE SET value = '1'`,
+       ON CONFLICT(key) DO UPDATE SET value = '1'
+       WHERE chain_state.value IS NOT '1'`,
     )
     .bind(SUPPLY_SEED_KEY)
     .run();
@@ -298,13 +349,16 @@ export async function scanBurnReceives(db: D1Database): Promise<BurnScan> {
     reconciled = true;
   }
 
+  const pageSize = rescanFrom !== null ? RESCAN_PAGE_SIZE : PAGE_SIZE;
+  const maxPages = rescanFrom !== null ? MAX_RESCAN_PAGES : MAX_PAGES;
+
   // Two one-row probes are the entire foreign read on a normal quiet tick.
   const latestReceives = await fetchAddressReceives(COUNTERPARTY_BURN_ADDRESS, 1);
   const latestReceive = latestReceives.result[0];
   let nextCursor = receiveStored;
   const freshSends = new Map<string, CpAddressReceive>();
   const receivePage = (cursor: number | undefined) =>
-    fetchAddressReceives(COUNTERPARTY_BURN_ADDRESS, PAGE_SIZE, cursor);
+    fetchAddressReceives(COUNTERPARTY_BURN_ADDRESS, pageSize, cursor);
   const takeSend = (row: CpAddressReceive) => {
     freshSends.set(`${row.tx_hash}:${row.msg_index}:${row.asset}`, row);
   };
@@ -314,11 +368,23 @@ export async function scanBurnReceives(db: D1Database): Promise<BurnScan> {
       // After a rollback the node's newest row is the cursor, even below the
       // old one: the old one may number a transaction that no longer exists.
       nextCursor = newest;
-      await readBack(receivePage, (row) => row.block_index < rescanFrom, takeSend, "Burn receive");
+      await readBack(
+        receivePage,
+        (row) => row.block_index < rescanFrom,
+        takeSend,
+        "Burn receive",
+        maxPages,
+      );
     } else {
       nextCursor = newest > (receiveStored ?? -1) ? newest : receiveStored;
       if (receiveStored !== null && newest > receiveStored) {
-        await readBack(receivePage, (row) => txIndex(row) <= receiveStored, takeSend, "Burn receive");
+        await readBack(
+          receivePage,
+          (row) => txIndex(row) <= receiveStored,
+          takeSend,
+          "Burn receive",
+          maxPages,
+        );
       }
     }
   }
@@ -327,7 +393,7 @@ export async function scanBurnReceives(db: D1Database): Promise<BurnScan> {
   const latestDestruction = latestDestructions.result[0];
   let nextDestructionCursor = destructionStored;
   const freshDestructions = new Map<number, CpAssetDestructionEvent>();
-  const destructionPage = (cursor: number | undefined) => fetchAssetDestructions(PAGE_SIZE, cursor);
+  const destructionPage = (cursor: number | undefined) => fetchAssetDestructions(pageSize, cursor);
   const takeDestruction = (row: CpAssetDestructionEvent) => {
     freshDestructions.set(row.event_index, row);
   };
@@ -340,6 +406,7 @@ export async function scanBurnReceives(db: D1Database): Promise<BurnScan> {
         (row) => row.block_index < rescanFrom,
         takeDestruction,
         "Asset destruction",
+        maxPages,
       );
     } else {
       nextDestructionCursor = newest > (destructionStored ?? -1)
@@ -351,6 +418,7 @@ export async function scanBurnReceives(db: D1Database): Promise<BurnScan> {
           (row) => row.event_index <= destructionStored,
           takeDestruction,
           "Asset destruction",
+          maxPages,
         );
       }
     }
@@ -388,10 +456,13 @@ export async function scanBurnReceives(db: D1Database): Promise<BurnScan> {
     ...matchingDestructions.map(destructionBurn),
   ];
   await recordBurns(db, tokenBurns);
-  if (tokenBurns.length > 0 && !reconciled) await reconcileBurnedSupply(db);
-  const announcements = [
+  if (tokenBurns.length > 0 && !reconciled) {
+    await reconcileBurnedSupply(db, tokenBurns.map((row) => row.asset));
+  }
+  const announcements: BurnAnnouncement[] = [
     ...matchingSends.map(({ row, match }) => ({
       key: burnKey(row),
+      block: row.block_index,
       a: match.kind === "lp"
         ? lpBurned({
             asset: match.launchAsset,
@@ -408,6 +479,7 @@ export async function scanBurnReceives(db: D1Database): Promise<BurnScan> {
     })),
     ...matchingDestructions.map((row) => ({
       key: destructionBurn(row).key,
+      block: row.params.block_index,
       a: tokenBurned({
         asset: row.params.asset,
         tokenRaw: BigInt(String(row.params.quantity)),

@@ -59,11 +59,27 @@ export function SitePresenceBadge() {
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const id = visitorId();
 
+    const scheduleRetry = () => {
+      if (stopped) return;
+      const attempt = Math.min(attemptRef.current + 1, 6);
+      attemptRef.current = attempt;
+      const delay =
+        Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** attempt) * (0.75 + Math.random() * 0.25);
+      retryTimer = setTimeout(connect, delay);
+    };
+
     const connect = () => {
       if (stopped) return;
-      const ws = new WebSocket(`${WS_BASE}/ws/presence`);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(`${WS_BASE}/ws/presence`);
+      } catch {
+        scheduleRetry();
+        return;
+      }
       socket = ws;
       ws.onopen = () => {
+        if (stopped || socket !== ws) return;
         attemptRef.current = 0;
         // Identify immediately: until this lands the room counts this socket
         // as its own anonymous visitor. Sent on every reconnect too, since a
@@ -71,6 +87,7 @@ export function SitePresenceBadge() {
         ws.send(JSON.stringify({ type: "hello", id }));
       };
       ws.onmessage = (event) => {
+        if (stopped || socket !== ws) return;
         try {
           const msg = JSON.parse(event.data as string);
           if (msg.type === "count") setCount(msg.count);
@@ -79,12 +96,10 @@ export function SitePresenceBadge() {
         }
       };
       ws.onclose = () => {
+        if (socket !== ws) return;
+        socket = null;
         setCount(null);
-        if (stopped) return;
-        const attempt = attemptRef.current + 1;
-        attemptRef.current = attempt;
-        const delay = Math.min(MAX_BACKOFF_MS, 1_000 * 2 ** attempt);
-        retryTimer = setTimeout(connect, delay);
+        scheduleRetry();
       };
       ws.onerror = () => ws.close();
     };

@@ -60,8 +60,8 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), h
 
 function paging(c: Ctx) {
   return {
-    limit: clamp(Number(c.req.query("limit") ?? DEFAULT_LIMIT) || DEFAULT_LIMIT, 1, MAX_LIMIT),
-    offset: clamp(Number(c.req.query("offset") ?? 0) || 0, 0, MAX_OFFSET),
+    limit: clamp(Math.trunc(Number(c.req.query("limit") ?? DEFAULT_LIMIT)) || DEFAULT_LIMIT, 1, MAX_LIMIT),
+    offset: clamp(Math.trunc(Number(c.req.query("offset") ?? 0)) || 0, 0, MAX_OFFSET),
   };
 }
 

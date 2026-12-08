@@ -54,8 +54,22 @@ async function readCoreHistory(asset: string, divisible: boolean): Promise<Activ
     const rows: MatchRow[] = [];
     let cursor: number | null = null;
     const seen = new Set<number>();
-    for (let page = 0; page < 200; page++) {
-      const data = await fetchJson(`${COUNTERPARTY_READ_API_BASE}${path}&limit=500${cursor === null ? "" : `&cursor=${cursor}`}`);
+    let limit = 500;
+    let page = 0;
+    while (page < 200) {
+      let data;
+      try {
+        data = await fetchJson(
+          `${COUNTERPARTY_READ_API_BASE}${path}&limit=${limit}${cursor === null ? "" : `&cursor=${cursor}`}`,
+        );
+      } catch (error) {
+        if (error instanceof Error && error.message === "HTTP 422" && limit > 1) {
+          limit = Math.max(1, Math.floor(limit / 4));
+          continue;
+        }
+        throw error;
+      }
+      page++;
       if (!Array.isArray(data.result)) throw new Error("trade_history_invalid");
       rows.push(...data.result);
       if (data.next_cursor === null) return rows;

@@ -45,6 +45,16 @@ export function counterpartyApiBase(): string {
   return base;
 }
 
+class CounterpartyHttpError extends Error {
+  constructor(
+    readonly status: number,
+    path: string,
+  ) {
+    super(`Counterparty ${path} -> HTTP ${status}`);
+    this.name = "CounterpartyHttpError";
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
   const startedAt = Date.now();
   const deadline = startedAt + COUNTERPARTY_READ_TIMEOUT_MS;
@@ -69,7 +79,7 @@ async function get<T>(path: string): Promise<T> {
       // six, the runtime cancels the OLDEST in-flight response and logs a
       // stalled-response warning against whichever request happened to be it.
       await res.body?.cancel().catch(() => undefined);
-      throw new Error(`Counterparty ${path} -> HTTP ${res.status}`);
+      throw new CounterpartyHttpError(res.status, path);
     }
     // Native res.json() rounds integers past 2^53 — exactly what XCP-69's 1e16
     // hard cap sits above. Parse losslessly so unsafe magnitudes survive as
@@ -856,11 +866,29 @@ const MAX_MATCH_PAGES = 200;
 async function fetchMatches(path: string, sinceBlock: number): Promise<CpMatch[]> {
   const rows: CpMatch[] = [];
   let cursor: number | null = null;
-  for (let page = 0; page < MAX_MATCH_PAGES; page++) {
+  let limit = 500;
+  let page = 0;
+  while (page < MAX_MATCH_PAGES) {
     const qs = cursor ? `&cursor=${cursor}` : "";
-    const data: { result: CpMatch[]; next_cursor: number | null } = await get(
-      `${path}${path.includes("?") ? "&" : "?"}limit=500${qs}`,
-    );
+    let data: { result: CpMatch[]; next_cursor: number | null };
+    try {
+      data = await get(
+        `${path}${path.includes("?") ? "&" : "?"}limit=${limit}${qs}`,
+      );
+    } catch (error) {
+      // Counterparty caps serialized responses at 8 MB (HTTP 422
+      // response_too_large). Verbose match rows repeat asset descriptions on
+      // every row, so an asset with a large description (e.g. MEMENOME at
+      // ~147 KB/row) overflows at limit=500. Shrink the page size and retry
+      // the same cursor without counting the rejected probe against the page
+      // bound.
+      if (error instanceof CounterpartyHttpError && error.status === 422 && limit > 1) {
+        limit = Math.max(1, Math.floor(limit / 4));
+        continue;
+      }
+      throw error;
+    }
+    page++;
     rows.push(...data.result);
     // Descending order means the oldest row on this page bounds the page: once
     // it is at or below what we already have, nothing older can be new.

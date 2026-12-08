@@ -12,7 +12,7 @@ import {
   fetchRecoveryPools,
 } from "#api/integrations/counterparty";
 import { coreVersionGate } from "#api/indexer/core-version";
-import { checkLedger, rollbackIndexTo, verifyLedgerTip, type LedgerCheck } from "#api/indexer/ledger";
+import { checkLedger, rollbackIndexTo, ROLLUPS_STALE_KEY, verifyLedgerTip, type LedgerCheck } from "#api/indexer/ledger";
 import {
   fetchXcpUsd,
   fetchXcpUsdHistory,
@@ -55,7 +55,10 @@ const METADATA_ORIGIN = "https://xcp.fun";
 
 interface StoredLaunch {
   tx_hash: string;
+  status: string;
   earned_quantity: string | null;
+  paid_quantity: string | null;
+  current_deadline_block: number;
   mints: number;
   minters: number;
   pool_xcp_reserve: string | null;
@@ -64,6 +67,9 @@ interface StoredLaunch {
   phase: string;
   pool_token_reserve: string | null;
   pool_xcp_sats: number | null;
+  conforming: number | null;
+  conformance_version: number;
+  announce_block: number | null;
 }
 
 /** One batched read instead of one SELECT per candidate inside the main
@@ -80,8 +86,9 @@ async function fetchStoredByTxHash(
     const placeholders = chunk.map((_, idx) => `?${idx + 1}`).join(",");
     const rows = await q<StoredLaunch>(
       db,
-      `SELECT tx_hash, earned_quantity, mints, minters, pool_xcp_reserve,
-              phase, pool_token_reserve, pool_xcp_sats
+      `SELECT tx_hash, status, earned_quantity, paid_quantity, current_deadline_block,
+              mints, minters, pool_xcp_reserve, phase, pool_token_reserve, pool_xcp_sats,
+              conforming, conformance_version, announce_block
          FROM launches WHERE tx_hash IN (${placeholders})`,
       ...chunk,
     );
@@ -154,14 +161,27 @@ export async function syncLaunches(
   // Before anything is read back from D1: a rollback changes what is stored.
   const ledger = await checkLedgerSafely(db);
   if (!ledger) return { ...pausedResult(), ledger_check_failed: true };
+  let rolledBackThisTick = ledger.rolled_back_this_tick;
   const pending = await one<{value:string}>(db,"SELECT value FROM chain_state WHERE key='pending_index_height'");
   if (pending) {
-    const rollbackTo = Math.min(Number(pending.value), ledger.rolled_back_to ?? height);
-    await rollbackIndexTo(db,rollbackTo);
-    ledger.rolled_back_to = rollbackTo;
-    // rollbackIndexTo also removes identities above the repair point. Re-read
-    // them before fencing the resumed pass.
-    if (!await checkLedgerSafely(db)) return { ...pausedResult(), ledger_check_failed: true };
+    const pendingHeight = Number(pending.value);
+    // If checkLedger already rolled back this tick at or below pendingHeight,
+    // the interrupted pass's height is already repaired. Never re-run a deep
+    // rollback against a pre-existing ledger_recovery marker from an earlier
+    // tick — doing so wipes weeks of indexed_blocks and burns.
+    if (!ledger.rolled_back_this_tick || (ledger.rolled_back_to ?? Infinity) > pendingHeight) {
+      const rollbackTo = ledger.rolled_back_this_tick
+        ? Math.min(pendingHeight, ledger.rolled_back_to ?? pendingHeight)
+        : pendingHeight;
+      await rollbackIndexTo(db, rollbackTo);
+      rolledBackThisTick = true;
+      ledger.rolled_back_to = ledger.rolled_back_to === null
+        ? rollbackTo
+        : Math.min(ledger.rolled_back_to, rollbackTo);
+      // rollbackIndexTo also removes identities above the repair point. Re-read
+      // them before fencing the resumed pass.
+      if (!await checkLedgerSafely(db)) return { ...pausedResult(), ledger_check_failed: true };
+    }
   }
   await verifyLedgerTip(db,height);
   await db.prepare("INSERT INTO chain_state(key,value) VALUES('pending_index_height',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(height)).run();
@@ -175,7 +195,7 @@ export async function syncLaunches(
   const candidates = all.filter((fm) => fm.asset && xcp69Params(fm));
   const storedByTxHash = await fetchStoredByTxHash(
     db,
-    candidates.filter((fm) => fm.status === "open" || fm.status === "closed").map((fm) => fm.tx_hash),
+    candidates.map((fm) => fm.tx_hash),
   );
 
   let written = 0;
@@ -454,109 +474,130 @@ export async function syncLaunches(
       }
     }
 
-    const upsert = db
-      .prepare(
-        `INSERT INTO launches (
-           tx_hash, tx_index, asset, asset_longname, source, divisible,
-           start_block, end_block, price, quantity_by_price, hard_cap,
-           soft_cap, pool_quantity, max_mint_per_tx, max_mint_per_address,
-           premint_quantity, minted_asset_commission_int, burn_payment,
-           lock_quantity, lock_description, lp_asset, description,
-           conforming, conformance_version,
-           status, phase, earned_quantity, paid_quantity,
-           current_deadline_block, mints, minters,
-           pool_xcp_reserve, pool_token_reserve, pool_xcp_sats,
-           seen_at_block, updated_at, announce_block
-         ) VALUES (
-           ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-           ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ${CONFORMANCE_VERSION},
-           ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36
-         )
-         ON CONFLICT(tx_hash) DO UPDATE SET
-           status = excluded.status,
-           phase = excluded.phase,
-           earned_quantity = excluded.earned_quantity,
-           paid_quantity = excluded.paid_quantity,
-           current_deadline_block = excluded.current_deadline_block,
-           mints = excluded.mints,
-           minters = excluded.minters,
-           pool_xcp_reserve = excluded.pool_xcp_reserve,
-           pool_token_reserve = excluded.pool_token_reserve,
-           pool_xcp_sats = excluded.pool_xcp_sats,
-           seen_at_block = excluded.seen_at_block,
-           updated_at = excluded.updated_at,
-           -- A stale conformance_version means the standard's own predicate
-           -- changed since this row was last judged: its old verdict is
-           -- reopened to NULL so it re-enters resolveUndecided's worklist
-           -- and gets judged fresh, rather than grandfathering a verdict the
-           -- current predicate never actually produced.
-           conforming = CASE
-             WHEN ?23 IS NOT NULL THEN ?23
-             WHEN launches.conformance_version < ${CONFORMANCE_VERSION} THEN NULL
-             ELSE launches.conforming
-           END,
-           conformance_version = ${CONFORMANCE_VERSION},
-           -- Write-once. The stored value came from the row while it was
-           -- pending (or from the creation event); the incoming one is NULL
-           -- for every non-pending row, and re-deriving it is impossible
-           -- once Counterparty has rewritten block_index. COALESCE fills the
-           -- gap and never clobbers a fact already known.
-           announce_block = COALESCE(launches.announce_block, excluded.announce_block)
-         WHERE launches.status IS NOT excluded.status
-            OR launches.phase IS NOT excluded.phase
-            OR launches.earned_quantity IS NOT excluded.earned_quantity
-            OR launches.paid_quantity IS NOT excluded.paid_quantity
-            OR launches.current_deadline_block IS NOT excluded.current_deadline_block
-            OR launches.mints IS NOT excluded.mints
-            OR launches.minters IS NOT excluded.minters
-            OR launches.pool_xcp_reserve IS NOT excluded.pool_xcp_reserve
-            OR launches.pool_token_reserve IS NOT excluded.pool_token_reserve
-            OR launches.pool_xcp_sats IS NOT excluded.pool_xcp_sats
-            OR (?23 IS NOT NULL AND launches.conforming IS NULL)
-            OR (?36 IS NOT NULL AND launches.announce_block IS NULL)
-            OR launches.conformance_version < ${CONFORMANCE_VERSION}`,
-      )
-      .bind(
-        fm.tx_hash,
-        fm.tx_index,
-        fm.asset,
-        fm.asset_longname,
-        fm.source,
-        fm.divisible ? 1 : 0,
-        fm.start_block,
-        fm.end_block,
-        String(fm.price),
-        String(fm.quantity_by_price),
-        String(fm.hard_cap),
-        String(fm.soft_cap),
-        fm.pool_quantity === null ? null : String(fm.pool_quantity),
-        String(fm.max_mint_per_tx),
-        fm.max_mint_per_address === null ? null : String(fm.max_mint_per_address),
-        String(fm.premint_quantity),
-        fm.minted_asset_commission_int === null
-          ? null
-          : String(fm.minted_asset_commission_int),
-        fm.burn_payment ? 1 : 0,
-        fm.lock_quantity ? 1 : 0,
-        fm.lock_description ? 1 : 0,
-        fm.lp_asset,
-        fm.description ?? null,
-        pendingVerdict === null ? null : pendingVerdict ? 1 : 0,
-        fm.status,
-        phase,
-        fm.earned_quantity === null ? null : String(fm.earned_quantity),
-        fm.paid_quantity === null ? null : String(fm.paid_quantity),
-        fm.soft_cap_deadline_block,
-        mints,
-        minters,
-        poolXcpReserve,
-        poolTokenReserve,
-        poolXcpSats,
-        fm.status === "closed" ? fm.block_index : height,
-        now,
-        announceBlock,
-      );
-    upserts.push(upsert);
+    const earnedQuantity = fm.earned_quantity === null ? null : String(fm.earned_quantity);
+    const paidQuantity = fm.paid_quantity === null ? null : String(fm.paid_quantity);
+    const pendingConforming = pendingVerdict === null ? null : pendingVerdict ? 1 : 0;
+    const needsUpsert =
+      !stored ||
+      stored.status !== fm.status ||
+      stored.phase !== phase ||
+      stored.earned_quantity !== earnedQuantity ||
+      stored.paid_quantity !== paidQuantity ||
+      stored.current_deadline_block !== fm.soft_cap_deadline_block ||
+      stored.mints !== mints ||
+      stored.minters !== minters ||
+      stored.pool_xcp_reserve !== poolXcpReserve ||
+      stored.pool_token_reserve !== poolTokenReserve ||
+      stored.pool_xcp_sats !== poolXcpSats ||
+      (pendingConforming !== null && stored.conforming === null) ||
+      (announceBlock !== null && stored.announce_block === null) ||
+      stored.conformance_version < CONFORMANCE_VERSION;
+
+    if (needsUpsert) {
+      const upsert = db
+        .prepare(
+          `INSERT INTO launches (
+             tx_hash, tx_index, asset, asset_longname, source, divisible,
+             start_block, end_block, price, quantity_by_price, hard_cap,
+             soft_cap, pool_quantity, max_mint_per_tx, max_mint_per_address,
+             premint_quantity, minted_asset_commission_int, burn_payment,
+             lock_quantity, lock_description, lp_asset, description,
+             conforming, conformance_version,
+             status, phase, earned_quantity, paid_quantity,
+             current_deadline_block, mints, minters,
+             pool_xcp_reserve, pool_token_reserve, pool_xcp_sats,
+             seen_at_block, updated_at, announce_block
+           ) VALUES (
+             ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
+             ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ${CONFORMANCE_VERSION},
+             ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36
+           )
+           ON CONFLICT(tx_hash) DO UPDATE SET
+             status = excluded.status,
+             phase = excluded.phase,
+             earned_quantity = excluded.earned_quantity,
+             paid_quantity = excluded.paid_quantity,
+             current_deadline_block = excluded.current_deadline_block,
+             mints = excluded.mints,
+             minters = excluded.minters,
+             pool_xcp_reserve = excluded.pool_xcp_reserve,
+             pool_token_reserve = excluded.pool_token_reserve,
+             pool_xcp_sats = excluded.pool_xcp_sats,
+             seen_at_block = excluded.seen_at_block,
+             updated_at = excluded.updated_at,
+             -- A stale conformance_version means the standard's own predicate
+             -- changed since this row was last judged: its old verdict is
+             -- reopened to NULL so it re-enters resolveUndecided's worklist
+             -- and gets judged fresh, rather than grandfathering a verdict the
+             -- current predicate never actually produced.
+             conforming = CASE
+               WHEN ?23 IS NOT NULL THEN ?23
+               WHEN launches.conformance_version < ${CONFORMANCE_VERSION} THEN NULL
+               ELSE launches.conforming
+             END,
+             conformance_version = ${CONFORMANCE_VERSION},
+             -- Write-once. The stored value came from the row while it was
+             -- pending (or from the creation event); the incoming one is NULL
+             -- for every non-pending row, and re-deriving it is impossible
+             -- once Counterparty has rewritten block_index. COALESCE fills the
+             -- gap and never clobbers a fact already known.
+             announce_block = COALESCE(launches.announce_block, excluded.announce_block)
+           WHERE launches.status IS NOT excluded.status
+              OR launches.phase IS NOT excluded.phase
+              OR launches.earned_quantity IS NOT excluded.earned_quantity
+              OR launches.paid_quantity IS NOT excluded.paid_quantity
+              OR launches.current_deadline_block IS NOT excluded.current_deadline_block
+              OR launches.mints IS NOT excluded.mints
+              OR launches.minters IS NOT excluded.minters
+              OR launches.pool_xcp_reserve IS NOT excluded.pool_xcp_reserve
+              OR launches.pool_token_reserve IS NOT excluded.pool_token_reserve
+              OR launches.pool_xcp_sats IS NOT excluded.pool_xcp_sats
+              OR (?23 IS NOT NULL AND launches.conforming IS NULL)
+              OR (?36 IS NOT NULL AND launches.announce_block IS NULL)
+              OR launches.conformance_version < ${CONFORMANCE_VERSION}`,
+        )
+        .bind(
+          fm.tx_hash,
+          fm.tx_index,
+          fm.asset,
+          fm.asset_longname,
+          fm.source,
+          fm.divisible ? 1 : 0,
+          fm.start_block,
+          fm.end_block,
+          String(fm.price),
+          String(fm.quantity_by_price),
+          String(fm.hard_cap),
+          String(fm.soft_cap),
+          fm.pool_quantity === null ? null : String(fm.pool_quantity),
+          String(fm.max_mint_per_tx),
+          fm.max_mint_per_address === null ? null : String(fm.max_mint_per_address),
+          String(fm.premint_quantity),
+          fm.minted_asset_commission_int === null
+            ? null
+            : String(fm.minted_asset_commission_int),
+          fm.burn_payment ? 1 : 0,
+          fm.lock_quantity ? 1 : 0,
+          fm.lock_description ? 1 : 0,
+          fm.lp_asset,
+          fm.description ?? null,
+          pendingConforming,
+          fm.status,
+          phase,
+          earnedQuantity,
+          paidQuantity,
+          fm.soft_cap_deadline_block,
+          mints,
+          minters,
+          poolXcpReserve,
+          poolTokenReserve,
+          poolXcpSats,
+          fm.status === "closed" ? fm.block_index : height,
+          now,
+          announceBlock,
+        );
+      upserts.push(upsert);
+    }
 
     // Trades are only possible once a pool exists. The reserve moving proves
     // one happened, but the converse doesn't hold — a book-only fill moves no
@@ -594,10 +635,13 @@ export async function syncLaunches(
   // above could have changed the summary. On a quiet tick this is skipped
   // entirely, which is the whole reason materialising /v2/stats pays for
   // itself rather than just moving the cost from read time to write time.
-  // A rollback removed rows every rollup summarises, whatever this pass re-read.
-  const stale = reindexed || rollupIsStale({ mintsIngested, feesBackfilled, resolved });
+  // A rollback marks `rollups_stale` so all three rebuild once after rows were
+  // removed, without re-scanning all three on every partial recovery tick.
+  const rollupsNeedRebuild = rolledBackThisTick
+    || (await one<{ value: string }>(db, "SELECT value FROM chain_state WHERE key = ?1", ROLLUPS_STALE_KEY)) !== null;
+  const stale = rollupsNeedRebuild || rollupIsStale({ mintsIngested, feesBackfilled, resolved });
   const rollup = stale ? await refreshRollup(db) : null;
-  const behaviorStale = reindexed || behaviorRollupIsStale({
+  const behaviorStale = rollupsNeedRebuild || behaviorRollupIsStale({
     mintsIngested,
     eventsIngested,
     resolved,
@@ -610,12 +654,15 @@ export async function syncLaunches(
   // row reader on this database when every asker rebuilt it. Eligibility is
   // joined to `launches.conforming`, so a changed verdict counts as staleness
   // alongside new mints.
-  const rewardsStale = reindexed || rewardAccountsAreStale({
+  const rewardsStale = rollupsNeedRebuild || rewardAccountsAreStale({
     mintsIngested,
     resolved,
     graduations: newGraduations.size,
   });
   const rewardRollup = rewardsStale ? await refreshRewardAccounts(db) : null;
+  if (rollupsNeedRebuild) {
+    await db.prepare("DELETE FROM chain_state WHERE key = ?1").bind(ROLLUPS_STALE_KEY).run();
+  }
 
   let verified = true;
   try { await verifyLedgerTip(db,height); }
