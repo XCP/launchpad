@@ -139,7 +139,7 @@ export class LaunchRoom extends DurableObject<Env> {
     // deliberately a plain request.
     if (url.searchParams.get("nudge") === "1") return this.nudge();
 
-    if (request.headers.get("Upgrade") !== "websocket") {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected a websocket upgrade", { status: 426 });
     }
     const txHash = url.searchParams.get("fm");
@@ -352,16 +352,42 @@ export class LaunchRoom extends DurableObject<Env> {
         const res = await fetch(freshCounterpartyUrl(`${counterpartyApiBase()}${path}`), {
           signal: AbortSignal.timeout(8_000),
         });
-        if (!res.ok) return [];
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined);
+          return [];
+        }
         return ((await res.json()) as { result: Record<string, unknown>[] }).result ?? [];
       } catch {
         return [];
       }
     };
 
+    const grabMatches = async (basePath: string) => {
+      for (const limit of [MAX_TRADES, 20, 10]) {
+        try {
+          const res = await fetch(
+            freshCounterpartyUrl(`${counterpartyApiBase()}${basePath}&limit=${limit}`),
+            { signal: AbortSignal.timeout(8_000) },
+          );
+          if (res.status === 422) {
+            await res.body?.cancel().catch(() => undefined);
+            continue;
+          }
+          if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
+            return [];
+          }
+          return ((await res.json()) as { result: Record<string, unknown>[] }).result ?? [];
+        } catch {
+          return [];
+        }
+      }
+      return [];
+    };
+
     const [poolRows, bookRows] = await Promise.all([
-      grab(`/pools/${encoded}/XCP/matches?verbose=true&limit=${MAX_TRADES}`),
-      grab(`/orders/${encoded}/XCP/matches?verbose=true&status=completed&limit=${MAX_TRADES}`),
+      grabMatches(`/pools/${encoded}/XCP/matches?verbose=true`),
+      grabMatches(`/orders/${encoded}/XCP/matches?verbose=true&status=completed`),
     ]);
 
     const trades = await mergePairTrades(asset, poolRows, bookRows, async (txHash) =>
@@ -392,7 +418,10 @@ export class LaunchRoom extends DurableObject<Env> {
       const res = await fetch(freshCounterpartyUrl(`${counterpartyApiBase()}/mempool/events/NEW_FAIRMINT?limit=1000`), {
         signal: AbortSignal.timeout(8_000),
       });
-      if (!res.ok) return [];
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        return [];
+      }
       const data: { result: MempoolEvent[] } = await res.json();
       return (data.result ?? [])
         .filter(

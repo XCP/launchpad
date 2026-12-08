@@ -29,7 +29,12 @@ export async function GET(
 ) {
   const { asset, version } = await params;
   const normalizedAsset = asset.toUpperCase();
-  const requestedVersion = decodeURIComponent(version);
+  let requestedVersion: string;
+  try {
+    requestedVersion = decodeURIComponent(version);
+  } catch {
+    return new Response("Bad request", { status: 400 });
+  }
   const cache = getMetadataEdgeCache();
   const { bucket, ctx } = await getMetadataRuntime();
 
@@ -53,6 +58,8 @@ export async function GET(
       "content-type": image.contentType ?? "application/octet-stream",
       "cache-control": "public, max-age=31536000, immutable",
       "access-control-allow-origin": "*",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
       "x-metadata-cache": image.cacheStatus,
     },
   });

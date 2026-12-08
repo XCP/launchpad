@@ -112,3 +112,53 @@ describe("the indexes these plans depend on", () => {
     expect(sql).toContain("WHERE conforming = 1");
   });
 });
+
+describe("burned supply reconciliation and activity totals plans", () => {
+  it("uses the covering asset/tx index on token_burns instead of a full table scan", () => {
+    const detail = plan(
+      `SELECT l.tx_hash,
+              CAST(COALESCE((
+                SELECT SUM(CAST(b.quantity AS INTEGER))
+                  FROM token_burns b
+                 WHERE b.asset = l.asset
+                   AND b.tx_index > l.tx_index
+              ), 0) AS TEXT) AS next_burned
+         FROM launches l
+        WHERE l.asset IN (?1)`,
+      "FEWGOODMAN",
+    );
+    expect(detail.join(" | ")).toContain("idx_token_burns_asset_tx");
+    expect(detail.some((line) => line.includes("SCAN b"))).toBe(false);
+  });
+
+  it("materializes eligible mints once in activityTotals rather than re-joining per scalar subquery", () => {
+    const detail = plan(
+      `WITH eligible AS MATERIALIZED (
+         SELECT m.source, m.paid_quantity, m.fee_sats
+           FROM launch_mints m
+           JOIN launches l ON l.tx_hash = m.launch_tx AND l.conforming = 1
+       ),
+       agg AS (
+         SELECT COUNT(*) AS mints,
+                COUNT(DISTINCT source) AS minters,
+                CAST(COALESCE(SUM(CAST(paid_quantity AS INTEGER)), 0) AS INTEGER) AS paid_xcp,
+                CAST(COALESCE(SUM(fee_sats), 0) AS INTEGER) AS fee_sats,
+                COUNT(fee_sats) AS fee_samples
+           FROM eligible
+       ),
+       ranked_fees AS (
+         SELECT fee_sats,
+                ROW_NUMBER() OVER (ORDER BY fee_sats) AS rn,
+                COUNT(*) OVER () AS n
+           FROM eligible
+          WHERE fee_sats IS NOT NULL
+       )
+       SELECT agg.mints, agg.minters, agg.paid_xcp, agg.fee_sats, agg.fee_samples,
+              COALESCE((SELECT CAST(AVG(fee_sats) AS INTEGER) FROM ranked_fees WHERE rn IN ((n + 1) / 2, (n + 2) / 2)), 0) AS median_fee_sats
+         FROM agg`,
+    );
+    expect(detail.some((line) => line.includes("MATERIALIZE eligible"))).toBe(true);
+    const launchMintsScans = detail.filter((line) => line.includes("launch_mints"));
+    expect(launchMintsScans).toHaveLength(1);
+  });
+});

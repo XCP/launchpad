@@ -26,7 +26,10 @@ export async function fetchFxRates(): Promise<FxRates | null> {
       signal: AbortSignal.timeout(6_000),
       cf: { cacheTtl: 3_600, cacheEverything: true },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => undefined);
+      return null;
+    }
     const body = (await res.json()) as {
       base?: unknown;
       date?: unknown;

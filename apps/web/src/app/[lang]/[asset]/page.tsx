@@ -112,7 +112,12 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { asset: raw, lang } = await params;
   const locale = isLocale(lang) ? lang : "en";
-  const asset = decodeURIComponent(raw).toUpperCase();
+  let asset: string;
+  try {
+    asset = decodeURIComponent(raw).toUpperCase();
+  } catch {
+    return {};
+  }
   if (!/^[B-Z][A-Z]{3,11}$/.test(asset)) return {};
   const title = `${asset} — xcp.fun`;
   const description = (await shareDescription(asset)) ?? `${asset} on xcp.fun`;
@@ -144,7 +149,12 @@ export default async function LaunchPage({
   params: Promise<{ asset: string }>;
 }) {
   const { asset: rawAsset } = await params;
-  const asset = decodeURIComponent(rawAsset).toUpperCase();
+  let asset: string;
+  try {
+    asset = decodeURIComponent(rawAsset).toUpperCase();
+  } catch {
+    notFound();
+  }
 
   // Root-level slug catches every unknown path (favicon.ico, crawlers, …);
   // only named-asset shapes are worth an API round-trip. Lowercase works —

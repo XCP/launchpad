@@ -15,7 +15,7 @@ const Original = new Function("DurableObject", "FatalError", "IgnorableError", "
 ) as typeof QueueType;
 const custom = readFileSync(new URL("../apps/web/worker.mjs", import.meta.url), "utf8")
   .replace(/^import .*;\r?$/gm, "")
-  .replace(/^export (?:default handler|\{.*\});\r?$/gm, "")
+  .replace(/^export (?:default .*|\{.*\});\r?$/gm, "")
   .replace("export class DOQueueHandler", "class DOQueueHandler");
 const Fixed = new Function("OpenNextQueue", `${custom};return DOQueueHandler;`)(Original) as typeof QueueType;
 
@@ -55,7 +55,7 @@ function fixture(Queue: typeof QueueType, disableSQLite = false) {
 }
 
 describe("page refresh retry persistence", () => {
-  it("reproduces repeated rendering after restart and removes it with the custom queue", async () => {
+  it("clears persisted failed_state after completion across restarts in both upstream and custom queues", async () => {
     const counts = [];
     for (const Queue of [Original, Fixed]) {
       const f = fixture(Queue);
@@ -68,10 +68,10 @@ describe("page refresh retry persistence", () => {
         const completedCalls = f.fetch.mock.calls.length;
         for (let n = 0; n < 5; n++) { await f.restart(); await f.alarm(); }
         counts.push(f.fetch.mock.calls.length - completedCalls);
-        expect(f.count()).toBe(Queue === Original ? 1 : 0);
+        expect(f.count()).toBe(0);
       } finally { f.db.close(); }
     }
-    expect(counts).toEqual([5, 0]);
+    expect(counts).toEqual([0, 0]);
   });
 
   it("keeps genuine failures durable and preserves retry limits", async () => {

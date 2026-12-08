@@ -826,10 +826,18 @@ export interface ActivityTotals {
 export function activityTotals(db: D1Database): Promise<ActivityTotals[]> {
   return q<ActivityTotals>(
     db,
-    `WITH eligible AS (
+    `WITH eligible AS MATERIALIZED (
        SELECT m.source, m.paid_quantity, m.fee_sats
          FROM launch_mints m
          JOIN launches l ON l.tx_hash = m.launch_tx AND l.conforming = 1
+     ),
+     agg AS (
+       SELECT COUNT(*) AS mints,
+              COUNT(DISTINCT source) AS minters,
+              CAST(COALESCE(SUM(CAST(paid_quantity AS INTEGER)), 0) AS INTEGER) AS paid_xcp,
+              CAST(COALESCE(SUM(fee_sats), 0) AS INTEGER) AS fee_sats,
+              COUNT(fee_sats) AS fee_samples
+         FROM eligible
      ),
      ranked_fees AS (
        SELECT fee_sats,
@@ -838,17 +846,17 @@ export function activityTotals(db: D1Database): Promise<ActivityTotals[]> {
          FROM eligible
         WHERE fee_sats IS NOT NULL
      )
-     SELECT
-       (SELECT COUNT(*) FROM eligible) AS mints,
-       (SELECT COUNT(DISTINCT source) FROM eligible) AS minters,
-       CAST(COALESCE((SELECT SUM(CAST(paid_quantity AS INTEGER)) FROM eligible), 0) AS INTEGER) AS paid_xcp,
-       CAST(COALESCE((SELECT SUM(fee_sats) FROM eligible), 0) AS INTEGER) AS fee_sats,
-       (SELECT COUNT(*) FROM ranked_fees) AS fee_samples,
-       COALESCE((
-         SELECT CAST(AVG(fee_sats) AS INTEGER)
-           FROM ranked_fees
-          WHERE rn IN ((n + 1) / 2, (n + 2) / 2)
-       ), 0) AS median_fee_sats`,
+     SELECT agg.mints,
+            agg.minters,
+            agg.paid_xcp,
+            agg.fee_sats,
+            agg.fee_samples,
+            COALESCE((
+              SELECT CAST(AVG(fee_sats) AS INTEGER)
+                FROM ranked_fees
+               WHERE rn IN ((n + 1) / 2, (n + 2) / 2)
+            ), 0) AS median_fee_sats
+       FROM agg`,
   );
 }
 

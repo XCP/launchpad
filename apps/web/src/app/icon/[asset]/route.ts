@@ -2,6 +2,7 @@ import {
   METADATA_ORIGIN,
   getMetadataEdgeCache,
   getMetadataRuntime,
+  metadataImageSourceUrl,
   resolveMetadataArtLocation,
 } from "@/lib/metadata";
 import { discard } from "@/lib/net";
@@ -48,8 +49,9 @@ export async function GET(
   // than a placeholder that looks like one.
   if (!stored) return new Response("Not found", { status: 404 });
 
-  const version = stored.etag ? `?v=${encodeURIComponent(stored.etag)}` : "";
-  const source = `${METADATA_ORIGIN}/i/${encodeURIComponent(normalizedAsset)}${version}`;
+  const source = stored.etag
+    ? metadataImageSourceUrl(normalizedAsset, stored.etag)
+    : `${METADATA_ORIGIN}/i/${encodeURIComponent(normalizedAsset)}`;
   // Deadlines on both: this is a server-side proxy, so a stalled upstream
   // holds the Worker invocation open, and the untransformed retry below is
   // unreachable if the first request never settles -- which is exactly the
@@ -80,6 +82,8 @@ export async function GET(
       // ours and replaced only through the editor. Same split as /i.
       "cache-control": stored.kind === "original" ? "public, max-age=3600" : "public, max-age=300",
       "access-control-allow-origin": "*",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
     },
   });
 }

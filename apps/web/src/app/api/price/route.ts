@@ -39,8 +39,10 @@ export async function GET() {
       headers: {
         // A brief browser TTL over a long shared one: the edge absorbs the
         // repeat traffic, and a client that reloads still re-reads within the
-        // minute rather than holding a figure for ten.
-        "cache-control": `public, max-age=60, s-maxage=${MAX_AGE}`,
+        // minute rather than holding a figure for ten. Never cache a transient
+        // upstream failure as a ten-minute null.
+        "cache-control":
+          btc === null ? "no-store" : `public, max-age=60, s-maxage=${MAX_AGE}`,
       },
     },
   );

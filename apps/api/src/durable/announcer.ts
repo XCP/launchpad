@@ -143,6 +143,11 @@ export class Announcer extends DurableObject<Env> {
     }
 
     const { announcement, rest } = nextAnnouncement(queue, DIGEST_THRESHOLD);
+    const consumedCount = queue.length - rest.length;
+    const consumedItems = queue.slice(0, consumedCount);
+    const consumedKeys = new Set(
+      consumedItems.map((item) => item.key).filter((key): key is string => Boolean(key)),
+    );
     // Stamped here, at the last moment, rather than when the message was
     // written: a backlog is paced at one message every few seconds, and art
     // that moves can have moved again while this one waited its turn.
@@ -161,8 +166,21 @@ export class Announcer extends DurableObject<Env> {
     if (!result.ok) {
       console.error({ event: "announce_failed", error: result.error });
     }
-    await this.ctx.storage.put("queue", rest);
-    if (rest.length > 0) await this.ctx.storage.setAlarm(Date.now() + SEND_INTERVAL_MS);
+    // Re-read inside a storage transaction rather than writing the pre-send
+    // `rest`: `enqueue()` can append new items (with accepted markers already
+    // committed) while `send()` is awaiting Telegram, and `drain()` can clear
+    // the queue concurrently. Removing only the consumed items preserves both.
+    const remaining = await this.ctx.storage.transaction(async (txn) => {
+      const latest = (await txn.get<StoredQueued[]>("queue")) ?? [];
+      if (latest.length === 0) return latest;
+      const next =
+        consumedKeys.size === consumedCount
+          ? latest.filter((item) => !item.key || !consumedKeys.has(item.key))
+          : latest.slice(consumedCount);
+      await txn.put("queue", next);
+      return next;
+    });
+    if (remaining.length > 0) await this.ctx.storage.setAlarm(Date.now() + SEND_INTERVAL_MS);
   }
 
   private async read(): Promise<StoredQueued[]> {

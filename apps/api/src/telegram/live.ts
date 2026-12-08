@@ -28,6 +28,13 @@ import { advanceBurnCursor, scanBurnReceives, type BurnScan } from "#api/telegra
 
 /** How close to the deadline the countdown fires. */
 const CLOSING_BLOCKS = 5;
+/** Historical catch-up transactions (burns, trades, mints) older than ~24h
+ *  are silently marked announced instead of flooding Telegram after a deep
+ *  backfill or post-rollback rescan. */
+const MAX_LIVE_TX_AGE_BLOCKS = 144;
+
+const isStaleBackfillTx = (height: number, block: number) =>
+  height > 0 && block > 0 && height - block > MAX_LIVE_TX_AGE_BLOCKS;
 
 export interface LiveResult {
   announced: number;
@@ -165,6 +172,7 @@ export async function announceLive(env: Env, height: number): Promise<LiveResult
   if (!(await isLive(env.DB))) return { announced: 0, queued: 0 };
 
   const items: AnnouncementItem[] = [];
+  const staleKeys: string[] = [];
   // The one node read left on this path, made at the moment the node is
   // likeliest to be refusing us: straight after the indexer's own pass. A
   // refused scan must not hold back the chain facts D1 already holds, and
@@ -177,6 +185,10 @@ export async function announceLive(env: Env, height: number): Promise<LiveResult
     return { announcements: [], nextCursor: null, nextDestructionCursor: null, seeded: false, rescanFrom: null };
   });
   for (const burn of burnScan.announcements) {
+    if (isStaleBackfillTx(height, burn.block)) {
+      staleKeys.push(burn.key);
+      continue;
+    }
     items.push({ key: burn.key, a: burn.a, mintOf: null, earned: "0", paid: "0" });
   }
 
@@ -184,6 +196,11 @@ export async function announceLive(env: Env, height: number): Promise<LiveResult
   // trades. Mint/trade history comes from the pending-work outbox, so this
   // costs work proportional to what is new rather than all-time history.
   for (const b of await buildBacklog(env.DB, height, true)) {
+    const isTxEvent = b.key.startsWith("trade-tx:") || b.key.startsWith("mint:");
+    if (isTxEvent && isStaleBackfillTx(height, b.block)) {
+      staleKeys.push(b.key);
+      continue;
+    }
     items.push({
       key: b.key,
       a: b.a,
@@ -193,6 +210,9 @@ export async function announceLive(env: Env, height: number): Promise<LiveResult
       earned: b.mint?.earned ?? "0",
       paid: b.mint?.paid ?? "0",
     });
+  }
+  if (staleKeys.length > 0) {
+    await acknowledge(env.DB, [...new Set(staleKeys)]);
   }
 
   // The two live-only messages. Neither is derivable from a row that exists or

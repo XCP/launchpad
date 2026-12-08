@@ -28,7 +28,7 @@ const MAX_ID_LEN = 64;
 
 export class SitePresence extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
-    if (request.headers.get("Upgrade") !== "websocket") {
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected a websocket upgrade", { status: 426 });
     }
     const pair = new WebSocketPair();

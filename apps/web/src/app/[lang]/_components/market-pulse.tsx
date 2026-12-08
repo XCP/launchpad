@@ -125,7 +125,7 @@ export function MarketPulse({
           market={market}
           range={range}
           onRangeChange={setRange}
-          onMarketChange={open}
+          onMarketChange={setMarket}
           onOpenChange={(isOpen) => {
             if (!isOpen) setMarket(null);
           }}

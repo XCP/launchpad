@@ -26,6 +26,9 @@ const WINDOW = 12;
 const RETAIN = 144;
 // Two cursor keys per asset keep every statement within 100 bind variables.
 const SQL_VAR_LIMIT = 50;
+/** Set atomically during rollback so derived rollups rebuild once without
+ *  repeating full-table scans on every subsequent partial recovery tick. */
+export const ROLLUPS_STALE_KEY = "rollups_stale";
 
 interface StoredBlock {
   block_index: number;
@@ -41,6 +44,8 @@ export interface LedgerCheck {
   recorded: number;
   /** The last block that still matched, when a re-parse was found; the index was rolled back to it. */
   rolled_back_to: number | null;
+  /** True only when this tick actually executed a rollback (not merely resuming a prior ledger_recovery marker). */
+  rolled_back_this_tick: boolean;
   /** True when every recorded block the node could still be asked about differed, so the fork
    *  point is the oldest block compared minus one rather than a block seen to match. */
   fork_below_window: boolean;
@@ -105,6 +110,7 @@ export async function checkLedger(db: D1Database): Promise<LedgerCheck> {
   const compared = stored.filter((row) => api.has(row.block_index)).length;
   const recovery = await one<{value:string}>(db, "SELECT value FROM chain_state WHERE key='ledger_recovery'");
   let rolledBackTo: number | null = recovery ? Number(recovery.value) : null;
+  let rolledBackThisTick = false;
   let forkBelowWindow = false;
   if (mismatch !== null) {
     const matchedBelow = stored.some((row) => row.block_index < mismatch! && !differs(row, api.get(row.block_index)!));
@@ -112,6 +118,7 @@ export async function checkLedger(db: D1Database): Promise<LedgerCheck> {
     if (forkBelowWindow) throw new Error("No verified common ancestor; rebuild required");
     rolledBackTo = mismatch - 1;
     const rollback = await rollbackIndexTo(db, rolledBackTo);
+    rolledBackThisTick = true;
     console.warn({
       event: "ledger_reparse_detected",
       first_changed_block: mismatch,
@@ -138,6 +145,7 @@ export async function checkLedger(db: D1Database): Promise<LedgerCheck> {
     compared,
     recorded: fresh.length,
     rolled_back_to: rolledBackTo,
+    rolled_back_this_tick: rolledBackThisTick,
     fork_below_window: forkBelowWindow,
   };
 }
@@ -251,6 +259,7 @@ export async function rollbackIndexTo(db: D1Database, block: number): Promise<Ro
        WHERE CAST(excluded.value AS INTEGER) < CAST(chain_state.value AS INTEGER)`,
     ).bind(BURN_RESCAN_KEY, String(block + 1)),
     db.prepare(`INSERT OR IGNORE INTO chain_state (key, value) VALUES (?1, '1')`).bind(COMMUNITY_ROLLUP_STALE_KEY),
+    db.prepare(`INSERT OR IGNORE INTO chain_state (key, value) VALUES (?1, '1')`).bind(ROLLUPS_STALE_KEY),
     db.prepare(`DELETE FROM indexed_blocks WHERE block_index > ?1`).bind(block),
   ];
   const MINTS = 1;

@@ -96,6 +96,15 @@ interface EnhancedAssetInfo {
   images?: unknown;
 }
 
+/** Raster image formats only: never mirror image/svg+xml onto the xcp.fun origin. */
+const MIRROR_IMAGE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
+
 /** One foreign hop, deadlined and size-capped. Null for anything that isn't a
  *  clean answer — every caller treats that as "leave the mirror alone". */
 async function fetchBounded(
@@ -107,10 +116,17 @@ async function fetchBounded(
     ...init,
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   }).catch(() => null);
-  if (!res?.ok) return null;
+  if (!res) return null;
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
   // Advisory only — a chunked response declares nothing — but it costs one
   // header read to refuse the obvious case before pulling the body.
-  if (Number(res.headers.get("content-length") ?? 0) > maxBytes) return null;
+  if (Number(res.headers.get("content-length") ?? 0) > maxBytes) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
   return res;
 }
 
@@ -197,8 +213,9 @@ export async function refreshMirrors(
     }
 
     const art = await fetchBounded(artUrl, MAX_ART_BYTES);
-    const contentType = art?.headers.get("content-type") ?? "";
-    if (!art || !contentType.startsWith("image/")) {
+    const contentType = (art?.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+    if (!art || !MIRROR_IMAGE_TYPES.has(contentType)) {
+      await art?.body?.cancel().catch(() => undefined);
       result.failed += 1;
       continue;
     }

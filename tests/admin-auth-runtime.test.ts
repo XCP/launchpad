@@ -60,4 +60,12 @@ describe("admin checks in the deployed-compatible Workers runtime", () => {
     expect(accepted.status).toBe(200);
     expect(await accepted.json()).toEqual({message:"😊"});
   });
+  it.each([
+    "https://api.xcp.fun/ws/launches/PEPE?nudge=1&fm=" + "a".repeat(64),
+    "https://api.xcp.fun/ws/launches/BAD_ASSET!?fm=" + "a".repeat(64),
+    "https://api.xcp.fun/ws/launches/PEPE?fm=not-a-tx-hash",
+  ])("rejects invalid public launch websocket requests: %s", async (url) => {
+    const res = await mf.dispatchFetch(url, { headers: { Upgrade: "websocket" } });
+    expect(res.status).toBe(400);
+  });
 });

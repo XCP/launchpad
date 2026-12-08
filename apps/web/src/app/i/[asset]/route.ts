@@ -163,13 +163,16 @@ export async function GET(
         image: { format: "auto", fit: "scale-down", width },
         cacheEverything: true,
       },
-    } as RequestInit);
+      signal: AbortSignal.timeout(6_000),
+    } as RequestInit).catch(() => new Response(null, { status: 504 }));
     if (res.ok && (res.headers.get("content-type") ?? "").startsWith("image/")) {
       return new Response(res.body, {
         headers: {
           "content-type": res.headers.get("content-type") ?? "image/png",
           "cache-control": cacheControl,
           "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; sandbox",
           ...(validator ? { etag: validator } : {}),
         },
       });
@@ -202,6 +205,8 @@ export async function GET(
         "content-type": image.contentType ?? "application/octet-stream",
         "cache-control": cacheControl,
         "access-control-allow-origin": "*",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox",
         "x-metadata-cache": image.cacheStatus,
         ...(validator ? { etag: validator } : {}),
       },
@@ -229,6 +234,8 @@ export async function GET(
       "content-type": object.httpMetadata?.contentType ?? "application/octet-stream",
       "cache-control": cacheControl,
       "access-control-allow-origin": "*",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
     },
   });
 }

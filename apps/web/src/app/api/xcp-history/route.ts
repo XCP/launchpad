@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { fetchXcpUsd } from "@/lib/api/price";
+import { discard } from "@/lib/net";
 
 /**
  * Daily XCP/USD, last N days.
@@ -40,7 +41,10 @@ export async function GET(request: Request) {
       signal: AbortSignal.timeout(6_000),
       next: { revalidate: 900 },
     });
-    if (!res.ok) return NextResponse.json({ result: [] }, { status: 200 });
+    if (!res.ok) {
+      await discard(res);
+      return NextResponse.json({ result: [] }, { status: 200, headers: { "cache-control": "no-store" } });
+    }
     const data = (await res.json()) as {
       result?: { history?: HistoryRow[]; xcp?: { usd?: number; day?: string } };
     };
@@ -73,6 +77,6 @@ export async function GET(request: Request) {
       { headers: { "cache-control": "public, max-age=300, s-maxage=900" } },
     );
   } catch {
-    return NextResponse.json({ result: [] }, { status: 200 });
+    return NextResponse.json({ result: [] }, { status: 200, headers: { "cache-control": "no-store" } });
   }
 }

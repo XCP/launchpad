@@ -44,30 +44,30 @@ async function fetchTicker(): Promise<Ticker> {
       };
     }
     const result = (await res.json())?.result;
-    const num = (v: unknown) => (typeof v === "number" && v > 0 ? v : null);
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
     const xcpDay =
       typeof result?.xcp?.day === "string" ? result.xcp.day : null;
+    const xcpDayMs = xcpDay ? Date.parse(`${xcpDay}T00:00:00Z`) : NaN;
+    const history: unknown[] | null = Array.isArray(result?.history) ? result.history : null;
     // The newest daily row at or before a calendar day, `days` before the
-    // ticker's own day. Walked from the newest end because the calendar runs
-    // back to 2014 and the answer is always near the front of it.
-    const rowDaysAgo = (days: number) => {
-      const target = xcpDay
-        ? new Date(Date.parse(`${xcpDay}T00:00:00Z`) - days * 86_400_000)
-            .toISOString()
-            .slice(0, 10)
-        : null;
-      return Array.isArray(result?.history) && target !== null
-        ? [...result.history]
-            .reverse()
-            .find(
-              (row: unknown) =>
-                typeof row === "object" &&
-                row !== null &&
-                typeof (row as { day?: unknown }).day === "string" &&
-                (row as { day: string }).day <= target &&
-                num((row as { usd?: unknown }).usd) !== null,
-            )
-        : null;
+    // ticker's own day. Walked backwards in place because the calendar runs
+    // back to 2014 and the answer is always near the end of it.
+    const rowDaysAgo = (days: number): { btc?: unknown; usd?: unknown } | null => {
+      if (!history || !Number.isFinite(xcpDayMs)) return null;
+      const target = new Date(xcpDayMs - days * 86_400_000).toISOString().slice(0, 10);
+      for (let i = history.length - 1; i >= 0; i--) {
+        const row = history[i];
+        if (
+          typeof row === "object" &&
+          row !== null &&
+          typeof (row as { day?: unknown }).day === "string" &&
+          (row as { day: string }).day <= target &&
+          num((row as { usd?: unknown }).usd) !== null
+        ) {
+          return row as { btc?: unknown; usd?: unknown };
+        }
+      }
+      return null;
     };
     const monthAgoRow = rowDaysAgo(30);
     const dayAgoRow = rowDaysAgo(1);
