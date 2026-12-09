@@ -122,7 +122,7 @@ async function launchpadApiFetch(path: string, init: NextFetchInit = {}): Promis
     );
   }
 
-  if (typeof window === "undefined") {
+  if (typeof window === "undefined" && process.env.NEXT_PHASE !== "phase-production-build") {
     try {
       const { getCloudflareContext } = await import("@opennextjs/cloudflare");
       const { env, cf } = await getCloudflareContext({ async: true });
