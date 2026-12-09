@@ -29,6 +29,11 @@ const nextConfig: NextConfig = {
    * It is a ceiling for the throttled case, not a target.
    */
   staticPageGenerationTimeout: 180,
+  // Cap parallel SSG workers so multi-core builds don't stampede /node/v2's
+  // 300 req/min public rate limit (throughput peaks at <=2 concurrent reads).
+  experimental: {
+    cpus: 2,
+  },
   // NOTE: `expireTime` does nothing on this deployment target — see the note
   // in open-next.config.ts. It was tried here first, and it is inert.
   // The XCP-69 predicate is shared with apps/api so the two never derive
