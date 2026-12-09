@@ -13,6 +13,7 @@ import {
   COUNTERPARTY_READ_TIMEOUT_MS,
   CounterpartyReadDeferred,
   recordCounterpartyCooldown,
+  retryAfterDeadline,
 } from "#api/integrations/cooldown";
 
 export const DEFAULT_COUNTERPARTY_API_BASE = "https://api.counterparty.io:4000/v2";
@@ -53,6 +54,36 @@ class CounterpartyHttpError extends Error {
     super(`Counterparty ${path} -> HTTP ${status}`);
     this.name = "CounterpartyHttpError";
   }
+}
+
+/**
+ * Isolated public-read Counterparty gate for HTTP read routes (/v2/mempool,
+ * /v2/prices). Kept separate from the cron indexer's `cooldown.ts` (matching
+ * `read/node.ts`) so a cron-triggered 429 never silently trips user-facing
+ * routes or causes empty safety data to be served.
+ */
+const PUBLIC_READ_TIMEOUT_MS = 8_000;
+const PUBLIC_DEFAULT_COOLDOWN_MS = 30_000;
+let publicReadNotBefore = 0;
+
+async function getPublicRead<T>(path: string): Promise<T> {
+  if (Date.now() < publicReadNotBefore) {
+    throw new CounterpartyReadDeferred(publicReadNotBefore);
+  }
+  const signal = AbortSignal.timeout(PUBLIC_READ_TIMEOUT_MS);
+  const res = await fetch(freshCounterpartyUrl(`${base}${path}`), { signal });
+  if (!res.ok) {
+    if (res.status === 429) {
+      const now = Date.now();
+      publicReadNotBefore = Math.max(
+        publicReadNotBefore,
+        retryAfterDeadline(res.headers.get("retry-after"), now) ?? now + PUBLIC_DEFAULT_COOLDOWN_MS,
+      );
+    }
+    await res.body?.cancel().catch(() => undefined);
+    throw new CounterpartyHttpError(res.status, path);
+  }
+  return parseJsonLossless<T>(await res.text());
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -291,6 +322,127 @@ export async function fetchMempoolDispenses(): Promise<PendingDispense[]> {
           // is a presence check; big() in the shared matcher does the parsing.
           params.dispense_quantity !== undefined &&
           params.dispense_quantity !== null,
+      );
+  } catch {
+    return [];
+  }
+}
+
+export interface MempoolRouteSnapshot {
+  fairminters: CpFairminter[];
+  mints: MempoolMint[];
+  orders: MempoolOrder[];
+  dispenses: PendingDispense[];
+  /** True only when the dispenser-safety mempool feed actually succeeded. */
+  dispensesOk: boolean;
+  /** True only when all four mempool feeds succeeded (safe to edge-cache). */
+  allOk: boolean;
+}
+
+/**
+ * Strict, cron-isolated mempool reader for `GET /v2/mempool`.
+ *
+ * Uses `getPublicRead` instead of the indexer's shared cooldown so a cron 429
+ * cannot wipe out buyer dispenser safety checks, and reports per-feed success
+ * so the route refuses to edge-cache empty `200 OK` fallback arrays.
+ */
+export async function fetchMempoolFeedsForRoute(): Promise<MempoolRouteSnapshot> {
+  const [fmRes, mintRes, orderRes, dispRes] = await Promise.allSettled([
+    getPublicRead<{ result: MempoolFairminterEvent[] }>(`/mempool/events/NEW_FAIRMINTER?limit=500`),
+    getPublicRead<{ result: MempoolFairmintEvent[] }>(`/mempool/events/NEW_FAIRMINT?limit=500`),
+    getPublicRead<{ result: MempoolOrderEvent[] }>(`/mempool/events/OPEN_ORDER?limit=500`),
+    getPublicRead<{ result: { params?: Partial<PendingDispense> }[] }>(`/mempool/events/DISPENSE?limit=500`),
+  ]);
+
+  const fairminters: CpFairminter[] =
+    fmRes.status === "fulfilled"
+      ? (fmRes.value.result ?? []).map((e) => ({
+          ...e.params,
+          earned_quantity: null,
+          paid_quantity: null,
+        }))
+      : [];
+
+  const mints: MempoolMint[] =
+    mintRes.status === "fulfilled"
+      ? (mintRes.value.result ?? [])
+          .filter(
+            (e) =>
+              (e.params.status === undefined || e.params.status === "valid") &&
+              e.params.earn_quantity !== null &&
+              e.params.paid_quantity !== null,
+          )
+          .map((e) => ({
+            txHash: e.tx_hash,
+            asset: e.params.asset,
+            source: e.params.source,
+            earnQuantity: e.params.earn_quantity!,
+            paidQuantity: e.params.paid_quantity!,
+            divisible: e.params.asset_info?.divisible ?? true,
+          }))
+      : [];
+
+  const orders: MempoolOrder[] =
+    orderRes.status === "fulfilled"
+      ? (orderRes.value.result ?? [])
+          .filter((e) => e.params.status === undefined || e.params.status === "open")
+          .map((e) => ({
+            txHash: e.tx_hash,
+            source: e.params.source,
+            asset: e.params.give_asset === "XCP" ? e.params.get_asset : e.params.give_asset,
+            giveAsset: e.params.give_asset,
+            getAsset: e.params.get_asset,
+            giveQuantity: e.params.give_quantity,
+            getQuantity: e.params.get_quantity,
+          }))
+      : [];
+
+  const dispensesOk = dispRes.status === "fulfilled";
+  const dispenses: PendingDispense[] = dispensesOk
+    ? (dispRes.value.result ?? [])
+        .map((event) => event.params)
+        .filter(
+          (params): params is PendingDispense =>
+            typeof params?.dispenser_tx_hash === "string" &&
+            params.dispense_quantity !== undefined &&
+            params.dispense_quantity !== null,
+        )
+    : [];
+
+  const allOk =
+    fmRes.status === "fulfilled" &&
+    mintRes.status === "fulfilled" &&
+    orderRes.status === "fulfilled" &&
+    dispensesOk;
+
+  return { fairminters, mints, orders, dispenses, dispensesOk, allOk };
+}
+
+/** Open XCP dispensers via the cron-isolated public reader (for /v2/prices). */
+export async function fetchXcpDispensersPublic(): Promise<CpDispenser[]> {
+  try {
+    const data = await getPublicRead<{ result: CpDispenser[] }>(
+      `/assets/XCP/dispensers?status=open&exclude_with_oracle=true&sort=price:asc&limit=100`,
+    );
+    return (data.result ?? []).filter((d) => rawEquals(d.give_quantity, SATS_PER_UNIT));
+  } catch {
+    return [];
+  }
+}
+
+/** Pending XCP dispenser fills via the cron-isolated public reader (for /v2/prices). */
+export async function fetchPendingXcpDispensesPublic(): Promise<CpPendingXcpDispense[]> {
+  try {
+    const data = await getPublicRead<{ result: { params?: Partial<CpPendingXcpDispense> }[] }>(
+      `/mempool/events/DISPENSE?limit=500`,
+    );
+    return (data.result ?? [])
+      .map((event) => event.params)
+      .filter(
+        (params): params is CpPendingXcpDispense =>
+          typeof params?.dispenser_tx_hash === "string" &&
+          (typeof params.dispense_quantity === "number" ||
+            typeof params.dispense_quantity === "string"),
       );
   } catch {
     return [];

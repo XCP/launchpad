@@ -1005,19 +1005,42 @@ export interface MinterEarning {
  * draws — a mint against some other fairminter is a real Counterparty
  * transaction and none of this programme's business.
  */
-export function minterEarnings(
+export async function minterEarnings(
   db: D1Database,
   limit: number,
   source?: string,
   offset = 0,
 ): Promise<MinterEarning[]> {
+  // Read from the materialized `reward_accounts` rollup when built (same
+  // pattern as `queries/rewards.ts`), avoiding a live 10,000-row scan on every
+  // cache miss. Falls back to the live CTE when the rollup has not run yet.
+  const built = await one<{ built_at: number }>(
+    db,
+    `SELECT built_at FROM reward_account_state WHERE id = 1`,
+  );
+  const binds: (number | string)[] = source
+    ? [limit, offset, source]
+    : [limit, offset];
+  if (built) {
+    const where = source ? "WHERE source = ?3" : "";
+    return q<MinterEarning>(
+      db,
+      `SELECT source,
+              earned_mints AS mints,
+              launches,
+              paid_quantity AS paid
+         FROM reward_accounts
+         ${where}
+        ORDER BY earned_mints DESC, CAST(paid_quantity AS INTEGER) DESC, source ASC
+        LIMIT ?1 OFFSET ?2`,
+      ...binds,
+    );
+  }
+
   // One query for both callers. A profile asking about itself and the
   // leaderboard listing everyone must never report different totals for the
   // same address, which two queries would eventually manage.
   const where = source ? "WHERE m.source = ?3" : "";
-  const binds: (number | string)[] = source
-    ? [limit, offset, source]
-    : [limit, offset];
   return q<MinterEarning>(
     db,
     `WITH eligible AS (
@@ -1035,7 +1058,7 @@ export function minterEarnings(
        FROM eligible m
        ${where}
       GROUP BY m.source
-      ORDER BY mints DESC, paid DESC
+      ORDER BY mints DESC, CAST(SUM(CAST(m.paid_quantity AS INTEGER)) AS INTEGER) DESC, m.source ASC
       LIMIT ?1 OFFSET ?2`,
     ...binds,
   );

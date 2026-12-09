@@ -340,15 +340,18 @@ activityRoute.get("/v2/activity/pools", async (c) => {
 
   const { limit, offset } = paging(c);
   const slice = merged.slice(offset, offset + limit);
-  return J(
-    c,
-    {
-      result: slice,
-      result_count: slice.length,
-      total: merged.length,
-      feeds_read: feeds.filter(Boolean).length,
-      next_offset: offset + limit < merged.length ? offset + limit : null,
-    },
-    ORDERS_TTL,
-  );
+  const body = {
+    result: slice,
+    result_count: slice.length,
+    total: merged.length,
+    feeds_read: feeds.filter(Boolean).length,
+    next_offset: offset + limit < merged.length ? offset + limit : null,
+  };
+  if (feeds.some((f) => f === null)) {
+    return c.json(body, 200, {
+      "cache-control": "no-store",
+      "access-control-allow-origin": "*",
+    });
+  }
+  return J(c, body, ORDERS_TTL);
 });

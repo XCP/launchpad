@@ -1,11 +1,6 @@
 import { getCandles, RESOLUTIONS } from "#api/queries/candles";
 import { isXcp69 } from "@launchpad/xcp69/xcp69";
-import {
-  fetchMempoolDispenses,
-  fetchMempoolFairminters,
-  fetchMempoolFairmints,
-  fetchMempoolOrders,
-} from "#api/integrations/counterparty";
+import { fetchMempoolFeedsForRoute } from "#api/integrations/counterparty";
 import {
   listConformingAssetsAmong,
   countByPhase,
@@ -422,14 +417,28 @@ launchesRoute.get("/v2/launches/:asset/minters", async (c) => {
  * afford to be better than what it replaces.
  */
 launchesRoute.get("/v2/mempool", async (c) => {
-  const [rawFairminters, rawMints, rawOrders, dispenses] = await Promise.all([
-    fetchMempoolFairminters(),
-    fetchMempoolFairmints(),
-    fetchMempoolOrders(),
-    // Not filtered against the conforming set: these are XCP dispensers, not
-    // launches, and the covered-set test below has nothing to say about them.
-    fetchMempoolDispenses(),
-  ]);
+  const {
+    fairminters: rawFairminters,
+    mints: rawMints,
+    orders: rawOrders,
+    dispenses,
+    dispensesOk,
+    allOk,
+  } = await fetchMempoolFeedsForRoute();
+
+  // Never serve or edge-cache an empty `dispenses: []` as 200 OK when the
+  // pending-dispense upstream failed or was rate-limited: buyers rely on
+  // `dispenses` to hide draining dispensers and avoid forfeiting BTC.
+  if (!dispensesOk) {
+    return c.json(
+      { error: "mempool unavailable" },
+      503,
+      {
+        "cache-control": "no-store",
+        "access-control-allow-origin": "*",
+      },
+    );
+  }
 
   // No cast. CpFairminter is structurally a Fairminter, and the indexer calls
   // isXcp69 on one directly for exactly that reason — so if the two ever drift
@@ -469,21 +478,26 @@ launchesRoute.get("/v2/mempool", async (c) => {
     );
   }
 
-  return J(
-    c,
-    {
-      result: {
-        fairminters,
-        mints,
-        orders,
-        dispenses,
-        fetched_at: Math.floor(Date.now() / 1000),
-      },
-      result_count:
-        fairminters.length + mints.length + orders.length + dispenses.length,
+  const body = {
+    result: {
+      fairminters,
+      mints,
+      orders,
+      dispenses,
+      fetched_at: Math.floor(Date.now() / 1000),
     },
-    MEMPOOL_TTL,
-  );
+    result_count:
+      fairminters.length + mints.length + orders.length + dispenses.length,
+  };
+  if (!allOk) {
+    // Dispenses are intact, but another optional feed failed — serve live
+    // without caching partial empty arrays at the edge.
+    return c.json(body, 200, {
+      "cache-control": "no-store",
+      "access-control-allow-origin": "*",
+    });
+  }
+  return J(c, body, MEMPOOL_TTL);
 });
 
 launchesRoute.get("/v2/launches/:asset/fees", async (c) => {
