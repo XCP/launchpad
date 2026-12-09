@@ -142,17 +142,17 @@ export class LaunchRoom extends DurableObject<Env> {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("expected a websocket upgrade", { status: 426 });
     }
-    const txHash = url.searchParams.get("fm");
-    if (!txHash) return new Response("missing fm", { status: 400 });
-    // The room is keyed by asset (idFromName), but polling the market needs
-    // the ticker itself, so it is pinned alongside the fairminter.
+    const rawTxHash = url.searchParams.get("fm");
+    if (!rawTxHash) return new Response("missing fm", { status: 400 });
+    const txHash = rawTxHash.toLowerCase();
+    // The room is keyed by fairminter tx_hash (idFromName), and polling the
+    // market needs the ticker itself, so it is pinned alongside the fairminter.
     const asset = url.pathname.split("/").filter(Boolean).pop()?.toUpperCase();
     if (asset && !(await this.ctx.storage.get<string>("asset"))) {
       await this.ctx.storage.put("asset", asset);
     }
 
-    // First viewer to ever open this room pins which fairminter it polls —
-    // every later connection is just a subscriber, never re-asked for it.
+    // Pin the validated fairminter tx_hash in storage for alarm() polls.
     const stored = await this.ctx.storage.get<string>("txHash");
     if (!stored) await this.ctx.storage.put("txHash", txHash);
 

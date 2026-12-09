@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { authed } from "#api/admin-auth";
+import { one } from "#api/db";
 import type { Env } from "#api/env";
 import { MIRRORS, refreshMirrors } from "#api/indexer/mirrors";
 import { syncOrders } from "#api/indexer/orders";
@@ -17,7 +18,11 @@ import { mintClosed } from "#api/telegram/format";
 import { announceLive, queueAnnouncements } from "#api/telegram/live";
 import { buildBacklog } from "#api/telegram/replay";
 import { send } from "#api/telegram/send";
-import { configureCounterpartyApi, fetchMempoolFairmints } from "#api/integrations/counterparty";
+import {
+  configureCounterpartyApi,
+  fetchFairminter,
+  fetchMempoolFairmintTargets,
+} from "#api/integrations/counterparty";
 
 export { Announcer } from "#api/durable/announcer";
 
@@ -193,12 +198,12 @@ app.post("/admin/announce-test", async (c) => {
   return c.json({ sent: result.ok, ...result }, result.ok ? 200 : 502);
 });
 
-// One Durable Object room per launch (id = asset ticker). The client passes
-// the fairminter tx_hash it already has as `fm`; the room pins it on first
-// connect and every later viewer just subscribes. This is a plain fetch
-// forward, not a Hono-handled response: the DO does the WebSocket upgrade
-// handshake itself.
-app.get("/ws/launches/:asset", (c) => {
+// One Durable Object room per fairminter (id = validated fairminter tx_hash).
+// Keying by tx_hash instead of asset prevents room poisoning and ensures a
+// relaunched ticker gets a clean room rather than staying pinned to an earlier
+// fairminter. This is a plain fetch forward, not a Hono-handled response: the
+// DO does the WebSocket upgrade handshake itself.
+app.get("/ws/launches/:asset", async (c) => {
   if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
     return c.text("expected a websocket upgrade", 426);
   }
@@ -211,11 +216,24 @@ app.get("/ws/launches/:asset", (c) => {
   if (!/^[A-Z0-9]{4,12}$/.test(asset)) {
     return c.text("invalid asset", 400);
   }
-  const fm = c.req.query("fm");
-  if (!fm || !/^[a-fA-F0-9]{64}$/.test(fm)) {
+  const rawFm = c.req.query("fm");
+  if (!rawFm || !/^[a-fA-F0-9]{64}$/.test(rawFm)) {
     return c.text("invalid fm", 400);
   }
-  const id = c.env.LAUNCH_ROOM.idFromName(asset);
+  const fm = rawFm.toLowerCase();
+  const indexed = await one<{ tx_hash: string }>(
+    c.env.DB,
+    `SELECT tx_hash FROM launches WHERE tx_hash = ?1 AND asset = ?2`,
+    fm,
+    asset,
+  );
+  if (!indexed) {
+    const live = await fetchFairminter(fm).catch(() => null);
+    if (!live || live.asset?.toUpperCase() !== asset) {
+      return c.text("unknown fairminter", 404);
+    }
+  }
+  const id = c.env.LAUNCH_ROOM.idFromName(fm);
   const stub = c.env.LAUNCH_ROOM.get(id);
   return stub.fetch(c.req.raw);
 });
@@ -263,11 +281,10 @@ export default {
     if (event.cron === "* * * * *") {
       ctx.waitUntil(
         runScheduledJob("wake_rooms", async () => {
-          const pending = await fetchMempoolFairmints();
-          const assets = [...new Set(pending.map((m) => m.asset))];
+          const { mints: pending, rooms } = await fetchMempoolFairmintTargets();
           await Promise.all(
-            assets.map(async (asset) => {
-              const stub = env.LAUNCH_ROOM.get(env.LAUNCH_ROOM.idFromName(asset));
+            rooms.map(async ({ asset, fairminterTxHash }) => {
+              const stub = env.LAUNCH_ROOM.get(env.LAUNCH_ROOM.idFromName(fairminterTxHash));
               // Absolute URL because a DO stub requires one; the host is
               // never resolved, only the query is read.
               await stub.fetch(`https://launch-room/${asset}?nudge=1`);
@@ -302,7 +319,7 @@ export default {
           }
 
           return {
-            rooms_nudged: assets.length,
+            rooms_nudged: rooms.length,
             pending_mints: transition.pending,
             disappeared: transition.disappeared,
             fast_sync_claimed: fastSyncClaimed,

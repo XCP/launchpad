@@ -9,6 +9,10 @@ export async function withLock(
   run: () => Promise<unknown>,
 ): Promise<boolean> {
   const now = Math.floor(Date.now() / 1000);
+  // Store `<expiry>:<token>`: SQLite's `CAST(value AS INTEGER)` parses the
+  // leading epoch seconds for expiry checks while the unique suffix ensures
+  // finally() only releases the lease this invocation actually owns.
+  const leaseValue = `${now + leaseSeconds}:${crypto.randomUUID()}`;
   await db
     .prepare(
       `INSERT INTO chain_state (key, value) VALUES ('poll_lock_until', '0')
@@ -20,7 +24,7 @@ export async function withLock(
       `UPDATE chain_state SET value = ?1
        WHERE key = 'poll_lock_until' AND CAST(value AS INTEGER) < ?2`,
     )
-    .bind(String(now + leaseSeconds), now)
+    .bind(leaseValue, now)
     .run();
   if ((claim.meta.rows_written ?? 0) === 0) return false;
 
@@ -28,7 +32,11 @@ export async function withLock(
     await run();
   } finally {
     await db
-      .prepare(`UPDATE chain_state SET value = '0' WHERE key = 'poll_lock_until'`)
+      .prepare(
+        `UPDATE chain_state SET value = '0'
+          WHERE key = 'poll_lock_until' AND value = ?1`,
+      )
+      .bind(leaseValue)
       .run();
   }
   return true;

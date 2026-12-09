@@ -93,10 +93,19 @@ export class Announcer extends DurableObject<Env> {
       const trimmed = queue.length > MAX_QUEUE ? queue.slice(queue.length - MAX_QUEUE) : queue;
       await txn.put("queue", trimmed);
 
+      // Only mark fresh items that actually survived the queue cap as accepted.
+      // If a single call supplies more than MAX_QUEUE items (e.g. a large
+      // /admin/replay), dropped front items must stay unaccepted so they are
+      // not silently marked announced in D1 without ever being queued.
+      const keptKeys = new Set(
+        trimmed.map((item) => item.key).filter((key): key is string => Boolean(key)),
+      );
+      const keptFresh = fresh.filter((item) => keptKeys.has(item.key));
+
       const now = Date.now();
-      for (let i = 0; i < fresh.length; i += STORAGE_CHUNK) {
+      for (let i = 0; i < keptFresh.length; i += STORAGE_CHUNK) {
         const markers = Object.fromEntries(
-          fresh
+          keptFresh
             .slice(i, i + STORAGE_CHUNK)
             .map((item) => [`${ACCEPTED_PREFIX}${item.key}`, now]),
         );
@@ -105,12 +114,15 @@ export class Announcer extends DurableObject<Env> {
 
       // Start draining if it is not already. An alarm that exists is a drain
       // in progress; setting it again would only move it later.
-      if ((await txn.getAlarm()) === null) await txn.setAlarm(Date.now());
+      if (trimmed.length > 0 && (await txn.getAlarm()) === null) await txn.setAlarm(Date.now());
 
+      const known = unique
+        .filter((item) => accepted.has(`${ACCEPTED_PREFIX}${item.key}`) || keptKeys.has(item.key))
+        .map((item) => item.key);
       return {
         depth: trimmed.length,
-        newlyAccepted: fresh.map((item) => item.key),
-        known: unique.map((item) => item.key),
+        newlyAccepted: keptFresh.map((item) => item.key),
+        known,
       };
     });
   }
@@ -120,12 +132,23 @@ export class Announcer extends DurableObject<Env> {
   }
 
   /** Drop everything waiting — for when a replay is queued by mistake and the
-   *  channel should not receive it. */
+   *  channel should not receive it. Clears accepted markers for the unsent
+   *  items dropped from the queue (leaving already-sent markers intact) inside
+   *  one storage transaction so drain() stays atomic with enqueue() and alarm(). */
   async drain(): Promise<number> {
-    const n = (await this.read()).length;
-    await this.ctx.storage.put("queue", []);
-    await this.ctx.storage.deleteAlarm();
-    return n;
+    return this.ctx.storage.transaction(async (txn) => {
+      const waiting = (await txn.get<StoredQueued[]>("queue")) ?? [];
+      await txn.put("queue", []);
+      const droppedKeys = waiting
+        .map((item) => item.key)
+        .filter((key): key is string => Boolean(key))
+        .map((key) => `${ACCEPTED_PREFIX}${key}`);
+      for (let i = 0; i < droppedKeys.length; i += STORAGE_CHUNK) {
+        await txn.delete(droppedKeys.slice(i, i + STORAGE_CHUNK));
+      }
+      await txn.deleteAlarm();
+      return waiting.length;
+    });
   }
 
   async alarm(): Promise<void> {

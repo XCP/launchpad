@@ -159,6 +159,7 @@ interface MempoolFairmintEvent {
   params: {
     asset: string;
     source: string;
+    fairminter_tx_hash?: string;
     earn_quantity: number | string | null;
     paid_quantity: number | string | null;
     status?: string;
@@ -208,30 +209,57 @@ export async function fetchMempoolFairminters(): Promise<CpFairminter[]> {
  * counted as zero, which would quietly understate a total the page presents as
  * exact.
  */
-export async function fetchMempoolFairmints(): Promise<MempoolMint[]> {
+export interface MempoolFairmintTarget {
+  asset: string;
+  fairminterTxHash: string;
+}
+
+/**
+ * Unconfirmed mints plus the distinct fairminter tx_hashes to nudge in
+ * LaunchRoom (keyed by fairminter tx_hash). Shares one Counterparty fetch.
+ */
+export async function fetchMempoolFairmintTargets(): Promise<{
+  mints: MempoolMint[];
+  rooms: MempoolFairmintTarget[];
+}> {
   try {
     const data = await get<{ result: MempoolFairmintEvent[] }>(
       `/mempool/events/NEW_FAIRMINT?limit=500`,
     );
-    return data.result
-      .filter(
-        (e) =>
-          // An invalid mint sits in the mempool but will never credit anyone.
-          (e.params.status === undefined || e.params.status === "valid") &&
-          e.params.earn_quantity !== null &&
-          e.params.paid_quantity !== null,
-      )
-      .map((e) => ({
-        txHash: e.tx_hash,
-        asset: e.params.asset,
-        source: e.params.source,
-        earnQuantity: e.params.earn_quantity!,
-        paidQuantity: e.params.paid_quantity!,
-        divisible: e.params.asset_info?.divisible ?? true,
-      }));
+    const valid = data.result.filter(
+      (e) =>
+        // An invalid mint sits in the mempool but will never credit anyone.
+        (e.params.status === undefined || e.params.status === "valid") &&
+        e.params.earn_quantity !== null &&
+        e.params.paid_quantity !== null,
+    );
+    const mints: MempoolMint[] = valid.map((e) => ({
+      txHash: e.tx_hash,
+      asset: e.params.asset,
+      source: e.params.source,
+      earnQuantity: e.params.earn_quantity!,
+      paidQuantity: e.params.paid_quantity!,
+      divisible: e.params.asset_info?.divisible ?? true,
+    }));
+    const roomByTx = new Map<string, string>();
+    for (const e of valid) {
+      const fmTx = e.params.fairminter_tx_hash?.toLowerCase();
+      if (fmTx && /^[a-f0-9]{64}$/.test(fmTx) && e.params.asset) {
+        roomByTx.set(fmTx, e.params.asset.toUpperCase());
+      }
+    }
+    const rooms = [...roomByTx.entries()].map(([fairminterTxHash, asset]) => ({
+      asset,
+      fairminterTxHash,
+    }));
+    return { mints, rooms };
   } catch {
-    return [];
+    return { mints: [], rooms: [] };
   }
+}
+
+export async function fetchMempoolFairmints(): Promise<MempoolMint[]> {
+  return (await fetchMempoolFairmintTargets()).mints;
 }
 
 /**
