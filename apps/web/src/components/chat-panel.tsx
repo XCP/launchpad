@@ -16,36 +16,44 @@ import { LazyLink } from "@/components/lazy-link";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
 
-/** Active launch pages mount this once; a hidden phone bubble owns no socket. */
+/** Active launch pages mount this once for the desktop inline sidebar. */
 export function ChatPanel() {
   const t = useT();
   const chat = useChatContext();
-  const { desktop, expanded, open, setOpen, setCollapsed } = chat;
+  const { expanded, closeChat } = chat;
   const titleId = useId();
-  const bubble = <button type="button" onClick={desktop ? () => setCollapsed(false) : undefined} aria-label={t("Open chat")} className={`chat-bubble fixed right-4 z-40 inline-flex min-h-10 items-center gap-2 rounded-full border border-gray-200 bg-white/95 px-3 py-2 text-xs font-semibold text-gray-700 shadow-lg backdrop-blur dark:border-gray-800 dark:bg-gray-900/95 dark:text-gray-200 ${FOCUS}`}>
-    <span aria-hidden="true">💬</span>{t("Chat")}
-  </button>;
+  if (!expanded) return null;
   return (
-    <>
-      {expanded ? (
-        <aside className="chat-sidebar min-w-0 self-start" aria-labelledby={titleId}>
-          <ChatContent {...chat} titleId={titleId}
-            close={<button type="button" aria-label={t("Collapse chat")} title={t("Collapse chat")} onClick={() => setCollapsed(true)} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</button>} />
-        </aside>
-      ) : desktop ? bubble : (
-        <D.Root open={open} onOpenChange={setOpen}>
-          <D.Trigger asChild>{bubble}</D.Trigger>
-          <D.Portal>
-            <D.Overlay className="fixed inset-0 z-50 bg-black/40" />
-            <D.Content className="chat-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-lg flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-xl outline-none dark:border-gray-800 dark:bg-gray-900">
-              <D.Title className="sr-only">{t("Chat")}</D.Title>
-              <D.Description className="sr-only">{t("Public chat")}</D.Description>
-              <ChatContent {...chat} titleId={titleId} close={<D.Close type="button" aria-label={t("Close chat")} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</D.Close>} />
-            </D.Content>
-          </D.Portal>
-        </D.Root>
-      )}
-    </>
+    <aside className="chat-sidebar min-w-0 self-start" aria-labelledby={titleId}>
+      <ChatContent {...chat} titleId={titleId}
+        close={<button type="button" aria-label={t("Collapse chat")} title={t("Collapse chat")} onClick={closeChat} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</button>} />
+    </aside>
+  );
+}
+
+/** Site-wide chat modal/sheet hosted once in the locale layout. Opens from
+ *  the presence pill or homepage chat bar; owns no socket while closed. */
+export function SiteChat() {
+  const t = useT();
+  const chat = useChatContext();
+  const { floatingOpen, closeChat, restoreFocus } = chat;
+  const titleId = useId();
+  return (
+    <D.Root open={floatingOpen} onOpenChange={(next) => { if (!next) closeChat(); }}>
+      <D.Portal>
+        <D.Overlay className="fixed inset-0 z-50 bg-black/40 lg:bg-black/20" />
+        <D.Content
+          onCloseAutoFocus={(event) => {
+            if (restoreFocus()) event.preventDefault();
+          }}
+          className="chat-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-lg flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-xl outline-none lg:inset-x-auto lg:bottom-4 lg:right-4 lg:mx-0 lg:w-96 lg:max-w-[calc(100vw-2rem)] lg:rounded-2xl lg:shadow-2xl dark:border-gray-800 dark:bg-gray-900"
+        >
+          <D.Title className="sr-only">{t("Chat")}</D.Title>
+          <D.Description className="sr-only">{t("Public chat")}</D.Description>
+          <ChatContent {...chat} titleId={titleId} close={<D.Close type="button" aria-label={t("Close chat")} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</D.Close>} />
+        </D.Content>
+      </D.Portal>
+    </D.Root>
   );
 }
 
@@ -66,7 +74,7 @@ function ChatContent({ messages, status, connections, acceptMessage, identity, d
   const { authors, mute, unmute } = useMutedChatAuthors();
   const assetLinks = useChatAssetLinks(messages);
   const [showMuted, setShowMuted] = useState(false);
-  const { moderation, showBanned, setShowBanned } = useChatContext();
+  const { moderation, showBanned, setShowBanned, holderOnly, belowMinimum } = useChatContext();
   const transcript = useRef<HTMLDivElement>(null);
   const composer = useRef<ChatComposerHandle>(null);
   const follow = useRef(true);
@@ -130,9 +138,25 @@ function ChatContent({ messages, status, connections, acceptMessage, identity, d
         </li>)}</ul>}
       </div>}
       {identity?.isAdmin && <div data-chat-bans className="shrink-0 border-t border-gray-100 px-3 py-1.5 dark:border-gray-800">
-        <button type="button" aria-expanded={showBanned} onClick={() => { setShowBanned((value) => !value); if (!showBanned) void moderation.load(); }} className={`text-gray-500 hover:underline dark:text-gray-400 ${FOCUS}`}>{moderation.loaded ? t("Banned ({n})", { n: num.commas(moderation.bans.length) }) : t("Banned users")}</button>
+        <div className="flex items-center justify-between gap-2">
+          <button type="button" aria-expanded={showBanned} onClick={() => { setShowBanned((value) => !value); if (!showBanned) void moderation.load(); }} className={`text-gray-500 hover:underline dark:text-gray-400 ${FOCUS}`}>{moderation.loaded ? t("Banned ({n})", { n: num.commas(moderation.bans.length) }) : t("Banned users")}</button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={holderOnly}
+            disabled={moderation.holderOnlyPending || moderation.pending !== null}
+            onClick={() => void moderation.setHolderOnly(!holderOnly)}
+            className={`inline-flex items-center gap-1.5 rounded text-gray-600 hover:text-gray-900 disabled:opacity-40 dark:text-gray-300 dark:hover:text-gray-100 ${FOCUS}`}
+          >
+            <span>{t("Holder-only (1 XCP)")}</span>
+            <span aria-hidden="true" className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${holderOnly ? "bg-purple-600" : "bg-gray-300 dark:bg-gray-700"}`}>
+              <span className={`inline-block size-3 rounded-full bg-white shadow transition-transform ${holderOnly ? "translate-x-3.5" : "translate-x-0.5"}`} />
+            </span>
+          </button>
+        </div>
+        {moderation.error === "settings" && <p role="alert" className="py-1 text-xs text-red-600 dark:text-red-400">{t("Could not update chat mode.")}</p>}
         {showBanned && <>
-          {moderation.error && <p role="alert" className="py-1 text-xs text-red-600 dark:text-red-400">{moderation.error === "load" ? t("Could not load banned users.") : t("Could not update this ban.")}</p>}
+          {(moderation.error === "load" || moderation.error === "update") && <p role="alert" className="py-1 text-xs text-red-600 dark:text-red-400">{moderation.error === "load" ? t("Could not load banned users.") : t("Could not update this ban.")}</p>}
           {moderation.loading && <p role="status" className="py-1 text-gray-500">{t("Loading…")}</p>}
           <ul className="max-h-24 space-y-1 overflow-y-auto py-1">
             {moderation.loaded && moderation.bans.length === 0 && <li className="text-gray-500">{t("No banned users.")}</li>}
@@ -142,7 +166,7 @@ function ChatContent({ messages, status, connections, acceptMessage, identity, d
           </ul>
         </>}
       </div>}
-      <ChatComposer key={address ?? "guest"} ref={composer} drafts={drafts} rememberDraft={rememberDraft} ownHandle={identity?.handle ?? null} belowMinimum={identity?.holdsMinimum === false} acceptMessage={acceptMessage} runCommand={runCommand} />
+      <ChatComposer key={address ?? "guest"} ref={composer} drafts={drafts} rememberDraft={rememberDraft} ownHandle={identity?.handle ?? null} belowMinimum={belowMinimum} acceptMessage={acceptMessage} runCommand={runCommand} />
     </div>
   );
 }
@@ -185,7 +209,7 @@ interface ChatComposerHandle { mention: (handle: string) => void }
 
 function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, belowMinimum, runCommand }: {
   acceptMessage: (message: ChatMessage) => void;
-  /** The verified wallet holds under the 10 XCP chat minimum. */
+  /** The verified wallet holds under the 1 XCP chat minimum while holder-only mode is on. */
   belowMinimum: boolean;
   ref: Ref<ChatComposerHandle>;
   drafts: Record<string, ChatDraftMemory>;
@@ -315,6 +339,8 @@ function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, be
       } else if (result.error === "rate_limited") {
         const retryAfter = typeof result.retryAfter === "number" && Number.isFinite(result.retryAfter) ? Math.max(1, Math.min(3600, result.retryAfter)) : CHAT_COOLDOWN_MS / 1000;
         setNow(Date.now()); setCooldownUntil(Date.now() + retryAfter * 1000);
+      } else if (result.error === "duplicate_message") {
+        setError(t("Please wait before sending the same message again."));
       } else {
         setError(result.error === "disabled" ? t("Chat is disabled.")
           : result.error === "banned" ? t("You are banned from chat.")
@@ -344,7 +370,7 @@ function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, be
           aria-label={seconds > 0 && !notice && canPost ? t("Wait {n}s before sending again.", { n: num.commas(seconds) }) : undefined}
           className="h-6 min-w-0 flex-1 overflow-y-auto text-[11px] leading-3 text-gray-500 outline-none dark:text-gray-400">
           <div className="flex min-h-full items-center"><span>
-          {notice ?? (needsXcp ? t("Must hold 10 XCP to chat.") : !canPost ? <>
+          {notice ?? (needsXcp ? t("Must hold 1 XCP to chat.") : !canPost ? <>
             {session.status === "checking" ? t("Verifying wallet…") : session.status === "unauthenticated" ? t("Reconnect your wallet to verify again.") : t("Verify your wallet to chat.")}
             {session.status === "unavailable" && <> {" "}<button type="button" onClick={() => session.retry()} className={`text-purple-600 hover:underline dark:text-purple-400 ${FOCUS}`}>{t("Retry verification")}</button></>}
           </> : lines > CHAT_MAX_LINES ? t("Use at most {max} lines.", { max: CHAT_MAX_LINES })

@@ -1,11 +1,19 @@
 import { DurableObject } from "cloudflare:workers";
-import { CHAT_COOLDOWN_MS, CHAT_MAX_BANS, CHAT_MAX_CONNECTIONS, CHAT_MAX_MESSAGES, chatHandle, isChatAuthorId, normalizeChatPost, type ChatBan, type ChatBanResult, type ChatFrame, type ChatMessage, type ChatPost, type ChatPostResult } from "@launchpad/chat";
+import { CHAT_COOLDOWN_MS, CHAT_MAX_BANS, CHAT_MAX_CONNECTIONS, CHAT_MAX_MESSAGES, chatHandle, isChatAuthorId, normalizeChatPost, type ChatBan, type ChatBanResult, type ChatFrame, type ChatMessage, type ChatPost, type ChatPostResult, type ChatSettings, type ChatSettingsResult } from "@launchpad/chat";
 import type { Env } from "#api/env";
 import { closeWebSocket } from "#api/durable/websocket";
 
 const PRESENCE_INTERVAL_MS = 5_000;
 const GLOBAL_WINDOW_MS = 10_000;
 const GLOBAL_MAX_POSTS = 20;
+/** Per-hashed-IP sliding cap so rotating free wallets cannot bypass cooldowns. */
+const IP_WINDOW_MS = 60_000;
+const IP_MAX_POSTS = 6;
+/** Duplicate-text windows: per-author/IP repeats and room-wide copy-paste raids. */
+const DUPLICATE_AUTHOR_WINDOW_MS = 60_000;
+const DUPLICATE_GLOBAL_WINDOW_MS = 30_000;
+const DUPLICATE_GLOBAL_MAX = 3;
+const HOLDER_ONLY_KEY = "holder_only";
 /** Retry receipts contain no text and have a bounded lifetime and row count. */
 const MAX_RECEIPTS = 2_048;
 /** Receipts back retries and the per-author cooldown, so they still expire.
@@ -44,7 +52,14 @@ export class ChatRoom extends DurableObject<Env> {
       );
       CREATE INDEX IF NOT EXISTS chat_receipts_created ON chat_receipts(created_at);
       CREATE INDEX IF NOT EXISTS chat_receipts_author ON chat_receipts(author_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS chat_receipts_digest ON chat_receipts(digest, created_at DESC);
       CREATE TABLE IF NOT EXISTS chat_bans (author_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat_ip_activity (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, ip_hash TEXT NOT NULL, digest TEXT NOT NULL, created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS chat_ip_activity_ip ON chat_ip_activity(ip_hash, created_at DESC);
+      CREATE INDEX IF NOT EXISTS chat_ip_activity_created ON chat_ip_activity(created_at);
     `);
     if (env.CHAT_ENABLED !== "true") this.closeReaders();
   }
@@ -65,7 +80,7 @@ export class ChatRoom extends DurableObject<Env> {
     // can only precede this snapshot or follow it with a live frame.
     this.ctx.acceptWebSocket(server);
     try {
-      server.send(JSON.stringify({ type: "history", messages: this.history(), count: this.readers().length } satisfies ChatFrame));
+      server.send(JSON.stringify({ type: "history", messages: this.history(), count: this.readers().length, holderOnly: this.isHolderOnlySync() } satisfies ChatFrame));
       this.publishPresence(server);
       await cleanup;
     } catch {
@@ -107,6 +122,43 @@ export class ChatRoom extends DurableObject<Env> {
       if (sender && now - sender.created_at < CHAT_COOLDOWN_MS) return {
         ok: false, error: "rate_limited", retryAfter: Math.ceil((sender.created_at + CHAT_COOLDOWN_MS - now) / 1_000),
       };
+      if (post.ipHash) {
+        const lastIp = this.ctx.storage.sql.exec<{ created_at: number }>(
+          "SELECT created_at FROM chat_ip_activity WHERE ip_hash = ? ORDER BY created_at DESC LIMIT 1", post.ipHash,
+        ).toArray()[0];
+        if (lastIp && now - lastIp.created_at < CHAT_COOLDOWN_MS) return {
+          ok: false, error: "rate_limited", retryAfter: Math.ceil((lastIp.created_at + CHAT_COOLDOWN_MS - now) / 1_000),
+        };
+        const ipWindow = this.ctx.storage.sql.exec<{ count: number; oldest: number | null }>(
+          "SELECT COUNT(*) AS count, MIN(created_at) AS oldest FROM chat_ip_activity WHERE ip_hash = ? AND created_at > ?", post.ipHash, now - IP_WINDOW_MS,
+        ).one();
+        if (ipWindow.count >= IP_MAX_POSTS) return {
+          ok: false, error: "rate_limited", retryAfter: Math.ceil(((ipWindow.oldest ?? now) + IP_WINDOW_MS - now) / 1_000),
+        };
+      }
+      const dupAuthor = this.ctx.storage.sql.exec<{ created_at: number }>(
+        "SELECT created_at FROM chat_receipts WHERE author_id = ? AND digest = ? AND created_at > ? ORDER BY created_at DESC LIMIT 1",
+        post.authorId, digest, now - DUPLICATE_AUTHOR_WINDOW_MS,
+      ).toArray()[0];
+      if (dupAuthor) return {
+        ok: false, error: "duplicate_message", retryAfter: Math.ceil((dupAuthor.created_at + DUPLICATE_AUTHOR_WINDOW_MS - now) / 1_000),
+      };
+      if (post.ipHash) {
+        const dupIp = this.ctx.storage.sql.exec<{ created_at: number }>(
+          "SELECT created_at FROM chat_ip_activity WHERE ip_hash = ? AND digest = ? AND created_at > ? ORDER BY created_at DESC LIMIT 1",
+          post.ipHash, digest, now - DUPLICATE_AUTHOR_WINDOW_MS,
+        ).toArray()[0];
+        if (dupIp) return {
+          ok: false, error: "duplicate_message", retryAfter: Math.ceil((dupIp.created_at + DUPLICATE_AUTHOR_WINDOW_MS - now) / 1_000),
+        };
+      }
+      const dupGlobal = this.ctx.storage.sql.exec<{ count: number; oldest: number | null }>(
+        "SELECT COUNT(*) AS count, MIN(created_at) AS oldest FROM chat_receipts WHERE digest = ? AND created_at > ?",
+        digest, now - DUPLICATE_GLOBAL_WINDOW_MS,
+      ).one();
+      if (dupGlobal.count >= DUPLICATE_GLOBAL_MAX) return {
+        ok: false, error: "duplicate_message", retryAfter: Math.ceil(((dupGlobal.oldest ?? now) + DUPLICATE_GLOBAL_WINDOW_MS - now) / 1_000),
+      };
       // Two hundred retained messages exceed the twenty-message global window, so
       // capping history can never erase a still-relevant global rate entry.
       const recent = this.ctx.storage.sql.exec<{ count: number; oldest: number | null }>(
@@ -120,6 +172,10 @@ export class ChatRoom extends DurableObject<Env> {
         message.id, message.authorId, message.handle, message.text, message.createdAt);
       this.ctx.storage.sql.exec("INSERT INTO chat_receipts (author_id, request_id, message_id, created_at, digest) VALUES (?, ?, ?, ?, ?)",
         post.authorId, post.requestId, message.id, now, digest);
+      if (post.ipHash) {
+        this.ctx.storage.sql.exec("INSERT INTO chat_ip_activity (ip_hash, digest, created_at) VALUES (?, ?, ?)",
+          post.ipHash, digest, now);
+      }
       this.pruneCaps();
       fresh = true;
       return { ok: true, message };
@@ -154,6 +210,32 @@ export class ChatRoom extends DurableObject<Env> {
     });
   }
 
+  async getSettings(): Promise<ChatSettings> {
+    return { holderOnly: this.isHolderOnlySync() };
+  }
+
+  async setHolderOnly(enabled: boolean): Promise<ChatSettingsResult> {
+    if (typeof enabled !== "boolean") return { ok: false, error: "invalid_settings" };
+    let changed = false;
+    this.ctx.storage.transactionSync(() => {
+      if (this.isHolderOnlySync() === enabled) return;
+      this.ctx.storage.sql.exec(
+        "INSERT INTO chat_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        HOLDER_ONLY_KEY, enabled ? "1" : "0",
+      );
+      changed = true;
+    });
+    if (changed) this.broadcast({ type: "settings", holderOnly: enabled });
+    return { ok: true, holderOnly: enabled };
+  }
+
+  private isHolderOnlySync(): boolean {
+    const row = this.ctx.storage.sql.exec<{ value: string }>(
+      "SELECT value FROM chat_settings WHERE key = ?", HOLDER_ONLY_KEY,
+    ).toArray()[0];
+    return row?.value === "1";
+  }
+
   private ban(authorId: string): BanRow | undefined {
     return this.ctx.storage.sql.exec<BanRow>("SELECT author_id, created_at FROM chat_bans WHERE author_id = ?", authorId).toArray()[0];
   }
@@ -181,6 +263,7 @@ export class ChatRoom extends DurableObject<Env> {
 
   private pruneExpired(now: number) {
     this.ctx.storage.sql.exec("DELETE FROM chat_receipts WHERE created_at <= ?", now - RECEIPT_TTL_MS);
+    this.ctx.storage.sql.exec("DELETE FROM chat_ip_activity WHERE created_at <= ?", now - IP_WINDOW_MS);
   }
 
   private pruneCaps() {
@@ -188,6 +271,7 @@ export class ChatRoom extends DurableObject<Env> {
     // posts need expiry cleanup, never a walk through all retained receipts.
     this.ctx.storage.sql.exec("DELETE FROM chat_messages WHERE seq IN (SELECT seq FROM chat_messages ORDER BY seq DESC LIMIT -1 OFFSET ?)", CHAT_MAX_MESSAGES);
     this.ctx.storage.sql.exec("DELETE FROM chat_receipts WHERE rowid IN (SELECT rowid FROM chat_receipts ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ?)", MAX_RECEIPTS);
+    this.ctx.storage.sql.exec("DELETE FROM chat_ip_activity WHERE seq IN (SELECT seq FROM chat_ip_activity ORDER BY seq DESC LIMIT -1 OFFSET ?)", MAX_RECEIPTS);
   }
 
   private scheduleCleanup(): Promise<void> {

@@ -32,9 +32,12 @@ describe("plain-text chat protocol", () => {
   it.each([null, 5, "", " \n\t", "a\u0000b", "a\u0007b", "a\u007fb", "a\u009fb", "hello\u000b", "\u000chello", "\ud800", "x".repeat(4097), " ".repeat(4096) + "ok"])("rejects empty, oversized or control-bearing input %j", (value) => {
     expect(normalizeChatText(value)).toBeNull();
   });
-  it("validates opaque identity and request IDs, returning only allowed fields", () => {
+  it("validates opaque identity, optional IP hash, and request IDs, returning only allowed fields", () => {
+    const ipHash = "b".repeat(64);
     const input = { requestId: "request-123", authorId: message.authorId, handle: message.handle, text: " Hello ", address: "1RawWalletAddress" };
     expect(normalizeChatPost(input)).toEqual({ requestId: "request-123", authorId: message.authorId, handle: compactMessage.handle, text: "Hello" });
+    expect(normalizeChatPost({ ...input, ipHash })).toEqual({ requestId: "request-123", authorId: message.authorId, handle: compactMessage.handle, text: "Hello", ipHash });
+    expect(normalizeChatPost({ ...input, ipHash: "1.2.3.4" })).toBeNull();
     expect(normalizeChatPost({ ...input, authorId: "1RawWalletAddress" })).toBeNull();
     expect(normalizeChatPost({ ...input, requestId: "../../identity" })).toBeNull();
     expect(normalizeChatPost({ ...input, handle: "<b>admin</b>" })).toBeNull();
@@ -69,8 +72,13 @@ describe("plain-text chat protocol", () => {
     expect(() => chatHandle("bc1qwalletaddress")).toThrow("invalid_chat_author");
   });
 
-  it("accepts bounded socket counts and strips unrelated presence fields", () => {
-    expect(parseChatFrame({ type: "history", messages: [], count: 1 })).toEqual({ type: "history", messages: [], count: 1 });
+  it("accepts bounded socket counts, live settings frames, and strips unrelated fields", () => {
+    expect(parseChatFrame({ type: "history", messages: [], count: 1, holderOnly: true })).toEqual({ type: "history", messages: [], count: 1, holderOnly: true });
+    expect(parseChatFrame({ type: "history", messages: [], holderOnly: "yes" })).toBeNull();
+    expect(parseChatFrame({ type: "settings", holderOnly: true, count: 4, extra: "drop" })).toEqual({ type: "settings", holderOnly: true, count: 4 });
+    expect(parseChatFrame({ type: "settings", holderOnly: false })).toEqual({ type: "settings", holderOnly: false });
+    expect(parseChatFrame({ type: "settings" })).toBeNull();
+    expect(parseChatFrame({ type: "settings", holderOnly: 1 })).toBeNull();
     expect(parseChatFrame({ type: "message", message, count: 500 })).toEqual({ type: "message", message: compactMessage, count: 500 });
     expect(parseChatFrame({ type: "presence", count: 0, address: "secret" })).toEqual({ type: "presence", count: 0 });
     expect(parseChatFrame({ type: "presence" })).toBeNull();
@@ -78,6 +86,7 @@ describe("plain-text chat protocol", () => {
       expect(parseChatFrame({ type: "presence", count })).toBeNull();
       expect(parseChatFrame({ type: "history", messages: [], count })).toBeNull();
       expect(parseChatFrame({ type: "message", message, count })).toBeNull();
+      expect(parseChatFrame({ type: "settings", holderOnly: true, count })).toBeNull();
     }
   });
 });

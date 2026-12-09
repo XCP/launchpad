@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { transformSync } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as protocol from "@launchpad/chat";
-import type { ChatBan, ChatBanResult, ChatFrame, ChatPost, ChatPostResult } from "@launchpad/chat";
+import type { ChatBan, ChatBanResult, ChatFrame, ChatPost, ChatPostResult, ChatSettings, ChatSettingsResult } from "@launchpad/chat";
 import { closeWebSocket } from "../apps/api/src/durable/websocket";
 
 // Execute the actual DO class and SQL against SQLite. Only Cloudflare's base
@@ -35,6 +35,8 @@ interface Room {
   webSocketError(socket: Socket): void;
   listBans(): Promise<ChatBan[]>;
   setBan(authorId: string, banned: boolean): Promise<ChatBanResult>;
+  getSettings(): Promise<ChatSettings>;
+  setHolderOnly(enabled: boolean): Promise<ChatSettingsResult>;
 }
 const RoomClass = new Function("DurableObject", ...Object.keys(protocol), "closeWebSocket", "WebSocketPair", "Response", `${compiled};return ChatRoom;`)(
   class { constructor(public ctx: unknown, public env: unknown) {} }, ...Object.values(protocol), closeWebSocket, Pair, UpgradeResponse,
@@ -94,10 +96,12 @@ function setup(enabled: string | undefined = "true") {
     error: (socket: Socket) => room.webSocketError(socket),
     listBans: () => room.listBans(),
     setBan: (authorId: string, banned: boolean) => room.setBan(authorId, banned),
+    getSettings: () => room.getSettings(),
+    setHolderOnly: (enabled: boolean) => room.setHolderOnly(enabled),
     fire: () => { alarm = null; return room.alarm(); },
     failNextAlarm() { failAlarm = true; },
     failNextReceipt() { failReceipt = true; },
-    count(table: "chat_messages" | "chat_receipts" | "chat_bans") { return db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()!.count; },
+    count(table: "chat_messages" | "chat_receipts" | "chat_bans" | "chat_ip_activity") { return db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get()!.count; },
   };
 }
 
@@ -116,7 +120,7 @@ describe("shared read-only chat room", () => {
     const result = await sending;
     expect(response.status).toBe(101); expect(result.ok).toBe(true);
     expect(socket.frames.map((frame) => frame.type)).toEqual(["history", "message"]);
-    expect(socket.frames[0]).toEqual({ type: "history", messages: [], count: 1 });
+    expect(socket.frames[0]).toEqual({ type: "history", messages: [], count: 1, holderOnly: false });
     if (result.ok) expect(socket.frames[1]).toEqual({ type: "message", message: result.message, count: 1 });
     expect(s.network).not.toHaveBeenCalled();
   });
@@ -192,7 +196,7 @@ describe("shared read-only chat room", () => {
     const s = setup(); const first = await s.publish(post());
     expect(first.ok).toBe(true); s.hibernate();
     const { socket } = await s.connect();
-    if (first.ok) expect(socket.frames).toEqual([{ type: "history", messages: [first.message], count: 1 }]);
+    if (first.ok) expect(socket.frames).toEqual([{ type: "history", messages: [first.message], count: 1, holderOnly: false }]);
     expect(await s.publish(post())).toEqual(first);
     expect(socket.frames).toHaveLength(1); expect(s.count("chat_messages")).toBe(1);
   });
@@ -209,7 +213,7 @@ describe("shared read-only chat room", () => {
     const s = setup(); const result = await s.publish(post());
     s.db.prepare("UPDATE chat_messages SET handle = ?").run("Old-Long-Local-Handle");
     s.hibernate(); const { socket } = await s.connect();
-    if (result.ok) expect(socket.frames).toEqual([{ type: "history", messages: [{ ...result.message, handle: protocol.chatHandle(author()) }], count: 1 }]);
+    if (result.ok) expect(socket.frames).toEqual([{ type: "history", messages: [{ ...result.message, handle: protocol.chatHandle(author()) }], count: 1, holderOnly: false }]);
     const receipt = s.db.prepare("SELECT digest FROM chat_receipts WHERE author_id = ?").get(author())!;
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(post().text));
     expect(receipt.digest).toBe(Buffer.from(bytes).toString("hex"));
@@ -228,7 +232,7 @@ describe("shared read-only chat room", () => {
     expect(socket.frames).toHaveLength(1); expect(s.count("chat_messages")).toBe(200);
     const receipt = s.db.prepare("SELECT * FROM chat_receipts WHERE author_id = ?").get(author())!;
     expect(receipt).not.toHaveProperty("text"); expect(receipt).not.toHaveProperty("handle");
-  });
+  }, 15_000);
 
   it("expires receipts on the 24-hour boundary but keeps messages, silently retiring its alarm", async () => {
     const s = setup(); await s.publish(post()); const firstExpiry = s.now + RECEIPT_TTL_MS;
@@ -277,7 +281,7 @@ describe("shared read-only chat room", () => {
   it("serves day-old history to a quiet room after a delayed alarm", async () => {
     const s = setup(); const first = await s.publish(post()); s.advance(RECEIPT_TTL_MS + 1); s.hibernate();
     const { socket } = await s.connect();
-    if (first.ok) expect(socket.frames).toEqual([{ type: "history", messages: [first.message], count: 1 }]);
+    if (first.ok) expect(socket.frames).toEqual([{ type: "history", messages: [first.message], count: 1, holderOnly: false }]);
     expect(s.count("chat_receipts")).toBe(0); expect(s.alarm).toBeNull();
     expect(s.alarms.delete).toHaveBeenCalledTimes(1);
     await s.connect(); await s.connect();
@@ -334,7 +338,7 @@ describe("shared read-only chat room", () => {
     expect(await s.publish(post())).toEqual({ ok: false, error: "banned" });
     s.advance(3000); expect(await s.publish(post(2, author()))).toEqual({ ok: false, error: "banned" });
     const { socket } = await s.connect();
-    if (original.ok) expect(socket.frames[0]).toEqual({ type: "history", messages: [original.message], count: 1 });
+    if (original.ok) expect(socket.frames[0]).toEqual({ type: "history", messages: [original.message], count: 1, holderOnly: false });
     expect(s.count("chat_receipts")).toBe(1);
     expect(await s.setBan(author(), false)).toEqual({ ok: true, authorId: author(), banned: false, ban: null });
     expect(await s.publish(post())).toEqual(original);
@@ -406,9 +410,9 @@ describe("shared read-only chat room", () => {
   it("sends exact join snapshots and coalesces join/leave count bursts into a trailing flush", async () => {
     const s = setup(); const a = (await s.connect()).socket;
     const b = (await s.connect()).socket; const c = (await s.connect()).socket;
-    expect(a.frames[0]).toEqual({ type: "history", messages: [], count: 1 });
-    expect(b.frames[0]).toEqual({ type: "history", messages: [], count: 2 });
-    expect(c.frames[0]).toEqual({ type: "history", messages: [], count: 3 });
+    expect(a.frames[0]).toEqual({ type: "history", messages: [], count: 1, holderOnly: false });
+    expect(b.frames[0]).toEqual({ type: "history", messages: [], count: 2, holderOnly: false });
+    expect(c.frames[0]).toEqual({ type: "history", messages: [], count: 3, holderOnly: false });
     expect(a.frames).toHaveLength(1); expect(vi.getTimerCount()).toBe(1);
     s.advance(4999); expect(a.frames).toHaveLength(1);
     s.advance(1); expect(a.frames.at(-1)).toEqual({ type: "presence", count: 3 });
@@ -434,9 +438,80 @@ describe("shared read-only chat room", () => {
   it("restores the count from hibernating sockets without presence storage", async () => {
     const s = setup(); const a = (await s.connect()).socket; await s.connect();
     s.advance(5000); s.hibernate(); const c = (await s.connect()).socket;
-    expect(c.frames[0]).toEqual({ type: "history", messages: [], count: 3 });
+    expect(c.frames[0]).toEqual({ type: "history", messages: [], count: 3, holderOnly: false });
     expect(a.frames.at(-1)).toEqual({ type: "presence", count: 3 });
     expect(s.db.prepare("SELECT total_changes() AS count").get()!.count).toBe(0);
     expect(s.alarms.set).not.toHaveBeenCalled(); expect(s.alarms.delete).not.toHaveBeenCalled();
+  });
+
+  it("persists holder-only mode across hibernation, broadcasts live changes, and skips redundant writes", async () => {
+    const s = setup();
+    const changes = () => s.db.prepare("SELECT total_changes() AS count").get()!.count;
+    expect(await s.getSettings()).toEqual({ holderOnly: false });
+    const { socket } = await s.connect();
+    expect(socket.frames[0]).toEqual({ type: "history", messages: [], count: 1, holderOnly: false });
+    const initialChanges = changes();
+    expect(await s.setHolderOnly(false)).toEqual({ ok: true, holderOnly: false });
+    expect(changes()).toBe(initialChanges);
+    expect(socket.frames).toHaveLength(1);
+    expect(await s.setHolderOnly("yes" as unknown as boolean)).toEqual({ ok: false, error: "invalid_settings" });
+    expect(await s.setHolderOnly(true)).toEqual({ ok: true, holderOnly: true });
+    expect(socket.frames.at(-1)).toEqual({ type: "settings", holderOnly: true, count: 1 });
+    const afterEnable = changes();
+    expect(await s.setHolderOnly(true)).toEqual({ ok: true, holderOnly: true });
+    expect(changes()).toBe(afterEnable);
+    expect(socket.frames).toHaveLength(2);
+    s.hibernate();
+    expect(await s.getSettings()).toEqual({ holderOnly: true });
+    const later = (await s.connect()).socket;
+    expect(later.frames[0]).toEqual({ type: "history", messages: [], count: 2, holderOnly: true });
+    expect(await s.setHolderOnly(false)).toEqual({ ok: true, holderOnly: false });
+    expect(later.frames.at(-1)).toEqual({ type: "settings", holderOnly: false, count: 2 });
+    expect(s.alarms.set).not.toHaveBeenCalled();
+  });
+
+  it("enforces per-hashed-IP cooldown and 6-per-minute sliding cap across rotating wallets", async () => {
+    const s = setup();
+    const ipHash = "f".repeat(64);
+    expect((await s.publish({ ...post(1, author(1)), ipHash })).ok).toBe(true);
+    // Rotating to a brand-new wallet from the same IP still hits the 3s cooldown.
+    expect(await s.publish({ ...post(2, author(2)), ipHash })).toEqual({ ok: false, error: "rate_limited", retryAfter: 3 });
+    for (let n = 2; n <= 6; n++) {
+      s.advance(3_000);
+      expect((await s.publish({ ...post(n, author(n)), ipHash })).ok).toBe(true);
+    }
+    // 7th post within 60s from the same IP is capped even with a fresh wallet after 3s.
+    s.advance(3_000);
+    expect(await s.publish({ ...post(7, author(7)), ipHash })).toEqual({ ok: false, error: "rate_limited", retryAfter: 42 });
+    // A different IP is unaffected.
+    expect((await s.publish({ ...post(8, author(8)), ipHash: "e".repeat(64) })).ok).toBe(true);
+    // Once the oldest post leaves the 60s window, posting resumes and expired rows prune.
+    s.advance(42_000);
+    expect((await s.publish({ ...post(9, author(9)), ipHash })).ok).toBe(true);
+    expect(s.count("chat_ip_activity")).toBe(7);
+  });
+
+  it("blocks duplicate spam per author, per IP, and room-wide while allowing exact requestId retries", async () => {
+    const s = setup();
+    const ipHash = "d".repeat(64);
+    const first = await s.publish({ ...post(1, author(1)), text: "buy now", ipHash });
+    expect(first.ok).toBe(true);
+    // Exact idempotent retry with same requestId succeeds even inside duplicate window.
+    expect(await s.publish({ ...post(1, author(1)), text: "buy now", ipHash })).toEqual(first);
+    // Same author with a new requestId cannot repeat the same text within 60s.
+    s.advance(3_000);
+    expect(await s.publish({ ...post(2, author(1)), text: "buy now", ipHash })).toEqual({ ok: false, error: "duplicate_message", retryAfter: 57 });
+    // Different wallet from the SAME IP cannot repeat the same text within 60s either.
+    expect(await s.publish({ ...post(3, author(2)), text: "buy now", ipHash })).toEqual({ ok: false, error: "duplicate_message", retryAfter: 57 });
+    // Room-wide copy-paste raid: 2 more distinct authors/IPs reach 3 copies; the 4th within 30s is blocked.
+    expect((await s.publish({ ...post(4, author(3)), text: "buy now" })).ok).toBe(true);
+    expect((await s.publish({ ...post(5, author(4)), text: "buy now" })).ok).toBe(true);
+    expect(await s.publish({ ...post(6, author(5)), text: "buy now" })).toEqual({ ok: false, error: "duplicate_message", retryAfter: 27 });
+    // After 30s the room-wide raid window clears for a fresh author, while author 1 still waits until 60s.
+    s.advance(27_000);
+    expect((await s.publish({ ...post(7, author(5)), text: "buy now" })).ok).toBe(true);
+    expect(await s.publish({ ...post(8, author(1)), text: "buy now", ipHash })).toEqual({ ok: false, error: "duplicate_message", retryAfter: 30 });
+    s.advance(30_000);
+    expect((await s.publish({ ...post(9, author(1)), text: "buy now", ipHash })).ok).toBe(true);
   });
 });

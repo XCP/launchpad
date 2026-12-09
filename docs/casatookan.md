@@ -10,7 +10,7 @@ Wallet connection support is an opt-in pilot; see below.
 
 - Fetch the manifest without cookies and confirm JSON, HTTP 200 and `Access-Control-Allow-Origin: *`.
 - Fetch a missing `/.well-known/` path and a missing `/wallet-app/` image: each must return 404 with CORS, not the homepage.
-- Fetch all three images: 1024Ã—1024 opaque icon, 1200Ã—630 banner, 200Ã—200 splash.
+- Fetch all three images: 1024×1024 opaque icon, 1200×630 banner, 200×200 splash.
 - Open the site in the native Casa Tookan browser, save it and reopen its app card. Check the title, artwork and splash dismissal.
 
 Headers are configured in both Next (SSR/404) and Cloudflare Static Assets (public files). Production framing and CSP policies are unchanged; the development iframe bridge is not installed.
@@ -27,7 +27,7 @@ Mainnet Legacy, Native SegWit and BIP-86 Taproot accounts are supported. Ordinar
 
 The SDK has separate live web-development-signer evidence in its PR. These site regressions are simulated-provider tests, not installed iOS/Android or funded-trade verification. Those checks remain required before enabling production.
 
-## Local QA â€” 2026-10-20
+## Local QA — 2026-10-20
 
 Seven enabled browser checks and two disabled-pilot checks passed on `/es/profile`. The desktop and mobile header connects, signs the proof, restores, rejects unsupported accounts and disconnects. Web typecheck, ESLint, numeric checks and all locale checks passed; 26 session/signature tests passed. All lockfiles pass `npm ci --dry-run --ignore-scripts`.
 

@@ -5,6 +5,7 @@ import { makeT, msg } from "@/lib/i18n/t";
 import { getT } from "@/lib/i18n/server";
 import type { Metadata } from "next";
 import { LazyLink } from "@/components/lazy-link";
+import { HomeChatBar } from "@/app/[lang]/_components/home-chat-bar";
 import { HomeToolbar } from "@/app/[lang]/_components/home-toolbar";
 import { type InitialPages, LaunchSections } from "@/app/[lang]/_components/launch-sections";
 import { type LaunchPage, PER_PAGE, toSectionRow } from "@/lib/launch-row";
@@ -241,15 +242,18 @@ export default async function HomePage() {
 
   return (
     <div className="space-y-10">
-      {/* Search fetches its own index when it first opens — it has to see
-          every conforming launch, and this page only holds three pages. */}
-      <HomeToolbar
-        height={blockHeight}
-        btcUsd={btcUsd}
-        xcpUsd={xcpUsd}
-        btcChange30d={btcChange30d}
-        xcpChange30d={xcpChange30d}
-      />
+      <div className="space-y-4">
+        {/* Search fetches its own index when it first opens — it has to see
+            every conforming launch, and this page only holds three pages. */}
+        <HomeToolbar
+          height={blockHeight}
+          btcUsd={btcUsd}
+          xcpUsd={xcpUsd}
+          btcChange30d={btcChange30d}
+          xcpChange30d={xcpChange30d}
+        />
+        <HomeChatBar />
+      </div>
 
       {count === 0 && <FirstLaunchHero />}
 

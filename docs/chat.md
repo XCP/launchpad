@@ -1,28 +1,37 @@
-# Shared asset chat
+# Shared site-wide chat
 
-One global room appears on scheduled, minting, and graduated asset pages.
-Refunded pages do not show it. Desktop shows a sidebar;
-smaller screens have a bottom-right button that opens a sheet. Anyone can
-read. Posting requires a server-verified wallet session matching the currently
-selected address. There is no token-holding requirement or blockchain action.
+One global room is available across the entire site. On desktop active launch
+pages (`scheduled`, `minting`, and `graduated`), chat appears as an inline right
+sidebar. Everywhere else on desktop (the homepage, `/all`, `/swap`, `/limit`,
+`/dispense`, `/stats`, `/profile`, refunded launches, etc.) and on smaller
+screens everywhere, the bottom-left presence/chat pill (`● N online | 💬 Chat`)
+and the homepage chat bar open the same shared room in a floating dialog or
+bottom sheet. Anyone can read. Posting requires a server-verified wallet session
+matching the currently selected address. By default there is no token-holding
+requirement (`0 XCP`), and admins can toggle **Holder-only (1 XCP)** mode live
+without a deploy or page reload.
 
-Desktop readers can collapse the sidebar and reopen it from the same corner
-button. The preference is local to their browser. A collapsed chat or closed
-mobile sheet does not keep a chat WebSocket open. The existing presence badge
-is independent of chat. The chat header counts open chat connections, not
-distinct people: a reader with two tabs can count twice. Count changes reuse
-the same WebSocket. Join/leave bursts are coalesced into at most one presence
-broadcast per five seconds, with a single trailing flush so a quiet room does
-not keep a stale count indefinitely. This briefly delays hibernation during a
-burst; there is no periodic server timer or presence database write.
+Desktop launch-page readers can collapse the sidebar and reopen it from the
+bottom-left chat pill; that preference is local to their browser. On non-launch
+pages and on mobile everywhere, chat starts closed so passive visitors and
+crawlers open zero chat WebSockets and make zero `/api/chat` requests. Once a
+visitor opens chat, the open state persists across client-side navigations so
+the socket, draft, retry key, and cooldown stay intact as they browse between
+pages (`/` -> `/ASSET` -> `/swap`). Closing or collapsing chat immediately
+releases the socket. The site presence badge remains independent of the chat
+room socket; the chat header counts open chat connections, not distinct people:
+a reader with two tabs can count twice. Count changes reuse the same WebSocket.
+Join/leave bursts are coalesced into at most one presence broadcast per five
+seconds, with a single trailing flush so a quiet room does not keep a stale
+count indefinitely. This briefly delays hibernation during a burst; there is no
+periodic server timer or presence database write.
 
-The locale layout owns the chat session. Following a confirmed `$ASSET` link
-keeps the socket, draft, retry key, cooldown, and mobile-open state through the
-client-side asset navigation. The destination must still resolve to an eligible
-launch phase. Closing chat, visiting a non-chat page, or resolving to a refunded
-or missing asset releases the socket. Navigation retention uses the router's
-transition rather than a short grace timer. If an asset `loading.tsx` boundary
-is added later, extend the lifecycle tests to cover its early-commit behavior.
+The locale layout owns the chat session and hosts the floating chat dialog.
+Following a confirmed `$ASSET` link keeps the socket, draft, retry key,
+cooldown, and open state through client-side navigation. Navigation retention
+uses the router's transition rather than a short grace timer. If a `loading.tsx`
+boundary is added later, extend the lifecycle tests to cover its early-commit
+behavior.
 
 ## Transport and identity
 
@@ -71,15 +80,25 @@ ambiguous name does not hide anyone. Reader mutes do not remove public history.
 `CHAT_ADMIN_ADDRESSES` in the web Worker's configuration is an exact comma-separated
 allowlist. Initially it contains `19QWXpMXeLkoEKEJv2xo9rn8wkPCyxACSX`. The signed
 wallet session must prove that address; a connected address or client-provided
-admin flag is insufficient. Admins see **Ban from chat** in message menus and
-can expand **Banned users** beneath the transcript to list and undo bans. The
-expanded ban and personal-mute lists have a capped height with vertical scrolling.
+admin flag is insufficient. Admins see **Ban from chat** in message menus, can
+expand **Banned users** beneath the transcript to list and undo bans, and can
+toggle **Holder-only (1 XCP)** mode live. The expanded ban and personal-mute
+lists have a capped height with vertical scrolling.
+
+Holder-only mode persists in the room's `chat_settings` table (default `false`,
+meaning `0 XCP` required). Initial `history` frames carry `holderOnly`, and
+toggling it broadcasts a live `{ type: "settings", holderOnly }` frame to all
+connected readers immediately. When holder-only mode is off, `GET /api/chat` and
+`POST /api/chat` skip Counterparty and D1 balance reads completely. When it is
+on, non-admin wallets must hold at least `1 XCP` (including XCP escrowed in
+active mints, checked with `revalidate = 0` to avoid stale cache reads) to post.
 
 `GET /api/chat/moderation` and `POST /api/chat/moderation` enforce this allowlist
 on the server. Writes also enforce same origin, bounded JSON, and a match
 between the selected wallet and signed session. The web Worker calls private
-room RPC methods, forwarding only an opaque author ID and ban decision. These
-controls remain available when posting is paused. The UI does not poll them.
+room RPC methods, forwarding only an opaque author ID and ban decision, or the
+`holderOnly` boolean. These controls remain available when posting is paused.
+The UI does not poll them.
 
 Bans persist in a separate table capped at 500 entries. Repeating the same
 decision does not write again. Bans prevent future posting, including retrying
@@ -126,14 +145,19 @@ Posting retries use a client request ID scoped to the verified author, so a
 lost acknowledgement can be retried without adding the same message twice
 within the bounded deduplication window.
 
-Resource bounds are enforced in the room: 500 concurrent readers, a three-second
-per-author posting cooldown, 20 accepted posts per ten seconds room-wide,
-50 visible messages, and 2,048 text-free retry receipts with the same 24-hour
-expiry. Invalid or refused posts do not insert messages. History/cap scans are
-bounded, and cap pruning runs only after an insert. Cleanup scheduling compares
-the existing alarm and writes only when its deadline actually changes; an
-empty room does not repeatedly delete a nonexistent alarm. Deletes and alarm
-changes still count as storage writes.
+Resource bounds and anti-spam guards are enforced in the room: 500 concurrent
+readers, a three-second per-author posting cooldown, a privacy-preserving
+HMAC-hashed IP cooldown (three seconds) and sliding cap (six posts per 60
+seconds, stored without raw IPs in `chat_ip_activity`), duplicate-text guards
+(same author or hashed IP cannot repost an identical message digest within 60
+seconds outside an exact `requestId` retry, and the room blocks 3+ identical
+digests within 30 seconds), 20 accepted posts per ten seconds room-wide, 200
+visible messages, and 2,048 text-free retry receipts with a 24-hour expiry.
+Invalid or refused posts do not insert messages. History/cap scans are bounded,
+and cap pruning runs only after an insert. Cleanup scheduling compares the
+existing alarm and writes only when its deadline actually changes; an empty room
+does not repeatedly delete a nonexistent alarm. Deletes and alarm changes still
+count as storage writes.
 
 The transport uses Cloudflare's recommended hibernating WebSocket API. A closed
 panel owns no socket; an open idle panel requires no application ping loop.

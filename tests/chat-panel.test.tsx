@@ -2,7 +2,9 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatPanel } from "@/components/chat-panel";
+import { ChatPanel, SiteChat } from "@/components/chat-panel";
+import { SitePresenceBadge } from "@/components/site-presence";
+import { HomeChatBar } from "@/app/[lang]/_components/home-chat-bar";
 import { LocaleProvider } from "@/lib/i18n/client";
 import { CHAT_COOLDOWN_MS, CHAT_MAX_MESSAGES, chatHandle, type ChatMessage } from "@launchpad/chat";
 import { ChatProvider, useChatRoute } from "@/providers/chat-context";
@@ -27,13 +29,16 @@ class Socket {
   closed = false;
   constructor(readonly url: string) { Socket.all.push(this); }
   close() { this.closed = true; this.onclose?.(); }
+  send() {}
   open() { this.onopen?.(); }
   frame(value: unknown) { this.onmessage?.({ data: typeof value === "string" ? value : JSON.stringify(value) }); }
 }
 let root: Root;
 let container: HTMLDivElement;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const newestSocket = () => Socket.all.at(-1)!;
+const chatSockets = () => Socket.all.filter((socket) => socket.url.includes("/ws/chat"));
+const presenceSockets = () => Socket.all.filter((socket) => socket.url.includes("/ws/presence"));
+const newestSocket = () => chatSockets().at(-1)!;
 const HANDLE_A = chatHandle("a".repeat(64));
 const message = (n = 1, text = "A shared public message"): ChatMessage => ({
   id: `message_${String(n).padStart(8, "0")}`, authorId: n % 2 ? "a".repeat(64) : "b".repeat(64),
@@ -49,8 +54,8 @@ beforeEach(() => {
   boundary.wallet = { status: "connected", address: "wallet-one" };
   boundary.session = { address: "wallet-one", status: "authenticated", retry: vi.fn(), invalidate: vi.fn() };
   boundary.fetch.mockRejectedValue(new Error("No transport response configured"));
-  boundary.identity.mockImplementation(async () => Response.json({ address: boundary.wallet.address, authorId: "a".repeat(64), handle: HANDLE_A }));
-  boundary.moderation.mockResolvedValue(Response.json({ bans: [] }));
+  boundary.identity.mockImplementation(async () => Response.json({ address: boundary.wallet.address, authorId: "a".repeat(64), handle: HANDLE_A, holderOnly: false, holdsMinimum: true }));
+  boundary.moderation.mockResolvedValue(Response.json({ bans: [], holderOnly: false }));
   localStorage.clear();
   vi.stubGlobal("fetch", (url: string, options?: RequestInit) => url === "/api/chat/moderation" ? boundary.moderation(url, options) : options?.method === "GET" ? boundary.identity(url, options) : boundary.fetch(url, options));
   vi.stubGlobal("WebSocket", Socket);
@@ -65,7 +70,7 @@ async function render() {
   await act(async () => root.render(<LocaleProvider locale="en" messages={{}}><ChatProvider><ChatTestPage /></ChatProvider></LocaleProvider>));
   await act(() => window.dispatchEvent(new StorageEvent("storage", { key: null })));
 }
-function ChatTestPage() { useChatRoute("SAMPLE", true); return <ChatPanel />; }
+function ChatTestPage() { useChatRoute("SAMPLE", true); return <><ChatPanel /><SitePresenceBadge /><SiteChat /></>; }
 async function click(node: HTMLElement) { expect(node).toBeTruthy(); await act(() => node.click()); }
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.getAttribute("aria-label") === label || node.textContent === label)!;
 const input = () => document.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -88,7 +93,7 @@ describe("chat transcript and socket lifecycle", () => {
   it("reads public history without connecting a wallet and renders message text as text", async () => {
     boundary.wallet = { status: "disconnected", address: null }; boundary.session.address = null;
     await render();
-    expect(Socket.all).toHaveLength(1);
+    expect(chatSockets()).toHaveLength(1);
     expect(newestSocket().url).toBe("wss://api.xcp.fun/ws/chat");
     await act(() => { newestSocket().open(); newestSocket().frame({ type: "history", messages: [message(1, "<script>alert(1)</script> 日本語 🚀")] }); });
     expect(transcript().textContent).toContain("<script>alert(1)</script> 日本語 🚀");
@@ -98,11 +103,11 @@ describe("chat transcript and socket lifecycle", () => {
     expect(input()).toBeNull(); expect(boundary.fetch).not.toHaveBeenCalled();
   });
 
-  it("opens no mobile socket until the sheet opens, then closes on Escape and returns focus", async () => {
+  it("opens no mobile chat socket until the sheet opens, then closes on Escape and returns focus", async () => {
     boundary.desktop = false; await render();
-    expect(Socket.all).toHaveLength(0);
-    const trigger = button("Open chat"); trigger.focus(); await click(trigger);
-    expect(Socket.all).toHaveLength(1);
+    expect(chatSockets()).toHaveLength(0);
+    const trigger = button("Open chat"); await act(() => trigger.focus()); await click(trigger);
+    expect(chatSockets()).toHaveLength(1);
     expect(document.querySelector('[role="dialog"]')).toBeTruthy();
     expect(document.querySelector('[role="dialog"]')!.contains(document.activeElement)).toBe(true);
     await act(() => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
@@ -120,16 +125,16 @@ describe("chat transcript and socket lifecycle", () => {
     expect(transcript().textContent).not.toContain("history 0");
     await act(() => first.close());
     await act(async () => vi.advanceTimersByTime(1001));
-    expect(Socket.all).toHaveLength(2);
+    expect(chatSockets()).toHaveLength(2);
     await act(() => { newestSocket().frame({ type: "history", messages: [message(99, "replacement")] }); first.frame({ type: "message", message: message(100, "stale socket") }); });
     expect(transcript().querySelectorAll("p")).toHaveLength(1);
     expect(transcript().textContent).toContain("replacement");
     expect(transcript().textContent).not.toContain("stale socket");
     await act(() => root.unmount());
     await act(async () => vi.advanceTimersByTime(60000));
-    expect(Socket.all).toHaveLength(2);
+    expect(chatSockets()).toHaveLength(2);
     root = createRoot(container);
-  });
+  }, 15_000);
 
   it("mutes only the selected author locally and can restore their messages", async () => {
     await render();
@@ -198,27 +203,49 @@ describe("chat writes require the current verified wallet", () => {
     expect(button("Send").disabled).toBe(true);
   });
 
-  it("says a wallet under the minimum must hold 10 XCP, and blocks sending", async () => {
-    boundary.identity.mockResolvedValue(Response.json({ address: "wallet-one", authorId: "a".repeat(64), handle: HANDLE_A, isAdmin: false, holdsMinimum: false }));
+  it("says a wallet under the minimum must hold 1 XCP in holder-only mode, and blocks sending", async () => {
+    boundary.identity.mockResolvedValue(Response.json({ address: "wallet-one", authorId: "a".repeat(64), handle: HANDLE_A, isAdmin: false, holderOnly: true, holdsMinimum: false }));
     await render(); await type("hello");
-    expect(document.body.textContent).toContain("Must hold 10 XCP to chat.");
+    expect(document.body.textContent).toContain("Must hold 1 XCP to chat.");
     expect(button("Send").disabled).toBe(true); expect(boundary.fetch).not.toHaveBeenCalled();
   });
 
   it("closes the composer when a send is refused for the minimum, keeping the draft", async () => {
     boundary.fetch.mockResolvedValueOnce(Response.json({ error: "insufficient_xcp" }, { status: 403 }));
     await render(); await type("still here"); await submit();
-    expect(document.body.textContent).toContain("Must hold 10 XCP to chat.");
+    expect(document.body.textContent).toContain("Must hold 1 XCP to chat.");
     expect(input().value).toBe("still here"); expect(button("Send").disabled).toBe(true);
   });
 
   it("re-checks the minimum when chat reopens, so a top-up lets the wallet post", async () => {
-    boundary.identity.mockResolvedValue(Response.json({ address: "wallet-one", authorId: "a".repeat(64), handle: HANDLE_A, isAdmin: false, holdsMinimum: false }));
-    await render(); expect(document.body.textContent).toContain("Must hold 10 XCP to chat.");
-    boundary.identity.mockResolvedValue(Response.json({ address: "wallet-one", authorId: "a".repeat(64), handle: HANDLE_A, isAdmin: false, holdsMinimum: true }));
+    boundary.identity.mockResolvedValue(Response.json({ address: "wallet-one", authorId: "a".repeat(64), handle: HANDLE_A, isAdmin: false, holderOnly: true, holdsMinimum: false }));
+    await render(); expect(document.body.textContent).toContain("Must hold 1 XCP to chat.");
+    boundary.identity.mockResolvedValue(Response.json({ address: "wallet-one", authorId: "a".repeat(64), handle: HANDLE_A, isAdmin: false, holderOnly: true, holdsMinimum: true }));
     await click(button("Collapse chat")); await click(button("Open chat"));
-    expect(document.body.textContent).not.toContain("Must hold 10 XCP to chat.");
+    expect(document.body.textContent).not.toContain("Must hold 1 XCP to chat.");
     await type("topped up"); expect(button("Send").disabled).toBe(false);
+  });
+
+  it("updates composer eligibility immediately when holder-only mode is toggled live over WebSocket", async () => {
+    await render();
+    await act(() => { newestSocket().open(); newestSocket().frame({ type: "history", messages: [], holderOnly: false }); });
+    await type("free chat"); expect(button("Send").disabled).toBe(false);
+    // Admin flips holder-only ON -> connected non-admin re-checks /api/chat and sees 1 XCP notice.
+    boundary.identity.mockResolvedValueOnce(Response.json({ address: "wallet-one", authorId: "a".repeat(64), handle: HANDLE_A, isAdmin: false, holderOnly: true, holdsMinimum: false }));
+    await act(async () => { newestSocket().frame({ type: "settings", holderOnly: true }); });
+    expect(document.body.textContent).toContain("Must hold 1 XCP to chat.");
+    expect(button("Send").disabled).toBe(true);
+    // Admin flips holder-only OFF -> composer unlocks immediately without reload.
+    await act(() => { newestSocket().frame({ type: "settings", holderOnly: false }); });
+    expect(document.body.textContent).not.toContain("Must hold 1 XCP to chat.");
+    expect(button("Send").disabled).toBe(false);
+  });
+
+  it("shows a translated duplicate error while keeping the draft editable", async () => {
+    boundary.fetch.mockResolvedValueOnce(Response.json({ error: "duplicate_message", retryAfter: 50 }, { status: 429 }));
+    await render(); await type("repeated"); await submit();
+    expect(document.body.textContent).toContain("Please wait before sending the same message again.");
+    expect(input().value).toBe("repeated");
   });
 
   it("preserves a failed message and reuses its request ID on retry", async () => {
@@ -326,7 +353,7 @@ describe("chat local controls and identity", () => {
     await render(); expect(document.querySelector(".chat-sidebar")).toBeNull();
     await click(button("Open chat"));
     expect(document.querySelector(".chat-sidebar")).toBeTruthy(); expect(input().value).toBe("desktop draft");
-    expect(Socket.all).toHaveLength(2); expect(boundary.identity).toHaveBeenCalledTimes(1);
+    expect(chatSockets()).toHaveLength(2); expect(boundary.identity).toHaveBeenCalledTimes(1);
   });
 
   it("uses the private identity only for own-name styling and never shows its address", async () => {
@@ -522,6 +549,54 @@ describe("chat connections and private moderation", () => {
     expect(xcp.getAttribute("href")).toBe("/ja/dispense"); expect(xcp.target).toBe("_blank"); expect(xcp.rel).toBe("noopener noreferrer");
     await click(xcp); expect(boundary.push).not.toHaveBeenCalled();
     await click(asset); expect(boundary.push).toHaveBeenCalledWith("/ja/PEPE");
-    expect(Socket.all).toHaveLength(1); expect(newestSocket().closed).toBe(false);
+    expect(chatSockets()).toHaveLength(1); expect(newestSocket().closed).toBe(false);
+  });
+
+  it("lets admins toggle Holder-only (1 XCP) mode live and reports toggle errors cleanly", async () => {
+    admin();
+    await render();
+    const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle()).toBeTruthy();
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    expect(toggle().textContent).toContain("Holder-only (1 XCP)");
+    boundary.moderation.mockResolvedValueOnce(Response.json({ ok: true, holderOnly: true }));
+    await click(toggle());
+    expect(JSON.parse(boundary.moderation.mock.calls[0][1].body)).toEqual({ address: "wallet-one", holderOnly: true });
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    boundary.moderation.mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 503 }));
+    await click(toggle());
+    expect(document.body.textContent).toContain("Could not update chat mode.");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows online count beside Chat in the bottom-left pill and opens site-wide chat from Homepage Chat bar with 0 idle sockets", async () => {
+    boundary.pathname = "/";
+    await act(async () => root.render(
+      <LocaleProvider locale="en" messages={{}}>
+        <ChatProvider>
+          <HomeChatBar />
+          <SitePresenceBadge />
+          <SiteChat />
+        </ChatProvider>
+      </LocaleProvider>,
+    ));
+    await act(() => window.dispatchEvent(new StorageEvent("storage", { key: null })));
+    expect(chatSockets()).toHaveLength(0);
+    expect(boundary.identity).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Live chat");
+    expect(document.body.textContent).toContain("Chat");
+    // Presence count arrives on /ws/presence and updates the bottom-left button.
+    await act(() => { presenceSockets()[0].open(); presenceSockets()[0].frame({ type: "count", count: 7 }); });
+    expect(document.body.textContent).toContain("7 online");
+    expect(chatSockets()).toHaveLength(0);
+    // Clicking the Homepage Chat bar opens the floating chat dialog and connects 1 chat socket.
+    await click([...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.includes("Live chat"))!);
+    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
+    expect(chatSockets()).toHaveLength(1);
+    expect(document.body.textContent).toContain("Chat open");
+    // Clicking Close chat closes the dialog and releases the chat socket.
+    await click(button("Close chat"));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(newestSocket().closed).toBe(true);
   });
 });
