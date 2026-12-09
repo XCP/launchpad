@@ -7,7 +7,6 @@ import { PendingDock } from "@/components/pending-dock";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { SitePresenceBadge } from "@/components/site-presence";
-import { SiteChat } from "@/components/chat-panel";
 import { SessionProvider } from "@/providers/session-context";
 import { ChatProvider } from "@/providers/chat-context";
 import { SwrProvider } from "@/providers/swr-provider";
@@ -94,11 +93,10 @@ export default async function RootLayout({
             overlays — without it its own line, the last on any page, sits
             under the presence badge or the dock. */}
         <SiteFooter />
-        {/* Corner overlays: online presence + chat toggle bottom-left,
-            your own money moving bottom-right, and the site-wide chat modal. */}
+        {/* Corner overlays: the site's pulse bottom-left, your own money
+            moving bottom-right. */}
         <SitePresenceBadge />
         <PendingDock />
-        <SiteChat />
         </ChatProvider>
         </SessionProvider>
         </WalletProvider>

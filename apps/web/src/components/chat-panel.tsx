@@ -16,48 +16,40 @@ import { LazyLink } from "@/components/lazy-link";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
 
-/** Active launch pages mount this once for the desktop inline sidebar. */
+/** Active launch pages mount this once; a hidden phone bubble owns no socket. */
 export function ChatPanel() {
   const t = useT();
   const chat = useChatContext();
-  const { expanded, closeChat } = chat;
+  const { desktop, expanded, open, setOpen, setCollapsed } = chat;
   const titleId = useId();
-  if (!expanded) return null;
+  const bubble = <button type="button" onClick={desktop ? () => setCollapsed(false) : undefined} aria-label={t("Open chat")} className={`chat-bubble fixed right-4 z-40 inline-flex min-h-10 items-center gap-2 rounded-full border border-gray-200 bg-white/95 px-3 py-2 text-xs font-semibold text-gray-700 shadow-lg backdrop-blur dark:border-gray-800 dark:bg-gray-900/95 dark:text-gray-200 ${FOCUS}`}>
+    <span aria-hidden="true">💬</span>{t("Chat")}
+  </button>;
   return (
-    <aside className="chat-sidebar min-w-0 self-start" aria-labelledby={titleId}>
-      <ChatContent {...chat} titleId={titleId}
-        close={<button type="button" aria-label={t("Collapse chat")} title={t("Collapse chat")} onClick={closeChat} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</button>} />
-    </aside>
+    <>
+      {expanded ? (
+        <aside className="chat-sidebar min-w-0 self-start" aria-labelledby={titleId}>
+          <ChatContent {...chat} titleId={titleId}
+            close={<button type="button" aria-label={t("Collapse chat")} title={t("Collapse chat")} onClick={() => setCollapsed(true)} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</button>} />
+        </aside>
+      ) : desktop ? bubble : (
+        <D.Root open={open} onOpenChange={setOpen}>
+          <D.Trigger asChild>{bubble}</D.Trigger>
+          <D.Portal>
+            <D.Overlay className="fixed inset-0 z-50 bg-black/40" />
+            <D.Content className="chat-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-lg flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-xl outline-none dark:border-gray-800 dark:bg-gray-900">
+              <D.Title className="sr-only">{t("Chat")}</D.Title>
+              <D.Description className="sr-only">{t("Public chat")}</D.Description>
+              <ChatContent {...chat} titleId={titleId} close={<D.Close type="button" aria-label={t("Close chat")} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</D.Close>} />
+            </D.Content>
+          </D.Portal>
+        </D.Root>
+      )}
+    </>
   );
 }
 
-/** Site-wide chat modal/sheet hosted once in the locale layout. Opens from
- *  the presence pill or homepage chat bar; owns no socket while closed. */
-export function SiteChat() {
-  const t = useT();
-  const chat = useChatContext();
-  const { floatingOpen, closeChat, restoreFocus } = chat;
-  const titleId = useId();
-  return (
-    <D.Root open={floatingOpen} onOpenChange={(next) => { if (!next) closeChat(); }}>
-      <D.Portal>
-        <D.Overlay className="fixed inset-0 z-50 bg-black/40 lg:bg-black/20" />
-        <D.Content
-          onCloseAutoFocus={(event) => {
-            if (restoreFocus()) event.preventDefault();
-          }}
-          className="chat-sheet fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-lg flex-col overflow-hidden rounded-t-2xl border border-gray-200 bg-white shadow-xl outline-none lg:inset-x-auto lg:bottom-4 lg:right-4 lg:mx-0 lg:w-96 lg:max-w-[calc(100vw-2rem)] lg:rounded-2xl lg:shadow-2xl dark:border-gray-800 dark:bg-gray-900"
-        >
-          <D.Title className="sr-only">{t("Chat")}</D.Title>
-          <D.Description className="sr-only">{t("Public chat")}</D.Description>
-          <ChatContent {...chat} titleId={titleId} close={<D.Close type="button" aria-label={t("Close chat")} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</D.Close>} />
-        </D.Content>
-      </D.Portal>
-    </D.Root>
-  );
-}
-
-function ChatContent({ messages, status, connections, acceptMessage, identity, drafts, rememberDraft, titleId, close }: {
+export function ChatContent({ messages, status, connections, acceptMessage, identity, drafts, rememberDraft, titleId, close, variant = "sidebar" }: {
   messages: ChatMessage[];
   status: ChatStatus;
   connections: number | null;
@@ -67,6 +59,7 @@ function ChatContent({ messages, status, connections, acceptMessage, identity, d
   rememberDraft: (address: string, update: Partial<ChatDraftMemory>) => void;
   titleId: string;
   close?: React.ReactNode;
+  variant?: "sidebar" | "inline";
 }) {
   const t = useT();
   const num = useNumbers();
@@ -96,10 +89,13 @@ function ChatContent({ messages, status, connections, acceptMessage, identity, d
     unmute(author.authorId);
     return { clear: true, notice: t("Unmuted {name}.", { name: author.handle }) };
   };
+  const inline = variant === "inline";
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white text-xs dark:border-gray-800 dark:bg-gray-900">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-gray-100 px-3 py-2 dark:border-gray-800">
-        <h2 id={titleId} className="flex min-w-0 items-center gap-1.5 font-semibold">{t("Chat")}
+    <div className={`flex ${inline ? "" : "h-full min-h-0 "}flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white text-xs dark:border-gray-800 dark:bg-gray-900`}>
+      <div className={`flex shrink-0 items-center justify-between gap-2 border-b border-gray-100 px-3 ${inline ? "py-1.5" : "py-2"} dark:border-gray-800`}>
+        <h2 id={titleId} className="flex min-w-0 items-center gap-1.5 font-semibold">
+          {inline && <span aria-hidden="true">💬</span>}
+          {t("Chat")}
           {connections !== null && <span aria-label={t("Chat connections: {n}", { n: num.commas(connections) })} title={t("Approximate number of open chat connections.")} className="text-[10px] font-normal tabular-nums text-gray-500 dark:text-gray-400">({num.commas(connections)})</span>}
         </h2>
         <div className="flex min-w-0 items-center gap-2">
@@ -109,10 +105,10 @@ function ChatContent({ messages, status, connections, acceptMessage, identity, d
       </div>
       <div ref={transcript} role="log" aria-label={t("Chat messages")} aria-live="polite" aria-relevant="additions" tabIndex={0}
         onScroll={(event) => { const node = event.currentTarget; follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48; }}
-        className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2 ${FOCUS}`}>
-        {shown.length === 0 && <p className="py-3 text-gray-500 dark:text-gray-400">{t("No messages to show.")}</p>}
+        className={`${inline ? "h-36 py-1.5" : "min-h-0 flex-1 py-2"} overflow-y-auto overscroll-contain px-3 ${FOCUS}`}>
+        {shown.length === 0 && <p className={inline ? "py-2 text-gray-500 dark:text-gray-400" : "py-3 text-gray-500 dark:text-gray-400"}>{t("No messages to show.")}</p>}
         {shown.map((message) => (
-          <p key={message.id} title={new Date(message.createdAt).toLocaleString(num.intl, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} className="group -mx-1 overflow-clip px-1 py-1 leading-relaxed [overflow-wrap:anywhere]">
+          <p key={message.id} title={new Date(message.createdAt).toLocaleString(num.intl, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} className={`group -mx-1 overflow-clip px-1 ${inline ? "py-0.5 leading-snug" : "py-1 leading-relaxed"} [overflow-wrap:anywhere]`}>
             <button type="button" onClick={() => composer.current?.mention(message.handle)} title={t("Mention {name}", { name: message.handle })} aria-label={t("Mention {name}", { name: message.handle })}
               className={`font-semibold hover:underline ${message.authorId === identity?.authorId ? "text-purple-600 dark:text-purple-400" : "text-gray-700 dark:text-gray-200"} ${FOCUS}`}>{message.handle}</button>
             <DM.Root>
@@ -166,7 +162,7 @@ function ChatContent({ messages, status, connections, acceptMessage, identity, d
           </ul>
         </>}
       </div>}
-      <ChatComposer key={address ?? "guest"} ref={composer} drafts={drafts} rememberDraft={rememberDraft} ownHandle={identity?.handle ?? null} belowMinimum={belowMinimum} acceptMessage={acceptMessage} runCommand={runCommand} />
+      <ChatComposer key={address ?? "guest"} ref={composer} drafts={drafts} rememberDraft={rememberDraft} ownHandle={identity?.handle ?? null} belowMinimum={belowMinimum} acceptMessage={acceptMessage} runCommand={runCommand} inline={inline} />
     </div>
   );
 }
@@ -207,7 +203,7 @@ function ChatText({ text, ownHandle, assetLinks }: { text: string; ownHandle: st
 
 interface ChatComposerHandle { mention: (handle: string) => void }
 
-function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, belowMinimum, runCommand }: {
+function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, belowMinimum, runCommand, inline = false }: {
   acceptMessage: (message: ChatMessage) => void;
   /** The verified wallet holds under the 1 XCP chat minimum while holder-only mode is on. */
   belowMinimum: boolean;
@@ -216,6 +212,7 @@ function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, be
   rememberDraft: (address: string, update: Partial<ChatDraftMemory>) => void;
   ownHandle: string | null;
   runCommand: (command: NonNullable<ReturnType<typeof parseChatCommand>>) => { clear: boolean; notice: string };
+  inline?: boolean;
 }) {
   const t = useT();
   const num = useNumbers();
@@ -358,6 +355,57 @@ function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, be
     }
   };
 
+  const statusMessage = notice ?? (needsXcp ? t("Must hold 1 XCP to chat.") : !canPost ? <>
+    {session.status === "checking" ? t("Verifying wallet…") : session.status === "unauthenticated" ? t("Reconnect your wallet to verify again.") : t("Verify your wallet to chat.")}
+    {session.status === "unavailable" && <> {" "}<button type="button" onClick={() => session.retry()} className={`text-purple-600 hover:underline dark:text-purple-400 ${FOCUS}`}>{t("Retry verification")}</button></>}
+  </> : lines > CHAT_MAX_LINES ? t("Use at most {max} lines.", { max: CHAT_MAX_LINES })
+    : invalid ? t("Message must be 1–{max} characters.", { max: CHAT_MAX_CODEPOINTS })
+    : seconds > 0 ? t("Wait {n}s", { n: num.commas(seconds) }) : error);
+
+  const emojiButtons = <div className="flex shrink-0 items-center gap-0.5">
+    {["🐸", "🌽", "🔥", "😂"].map((emoji) => <button key={emoji} type="button" disabled={!canPost} onClick={() => insertEmoji(emoji)} aria-label={t("Insert {emoji}", { emoji })}
+      className={`flex size-6 items-center justify-center rounded text-base leading-none hover:bg-gray-100 disabled:opacity-35 dark:hover:bg-gray-800 ${FOCUS}`}>{emoji}</button>)}
+  </div>;
+
+  const submitButton = <button type="submit" disabled={!command && (!canPost || !text || length > CHAT_MAX_CODEPOINTS || sending || seconds > 0)} className={`min-h-8 shrink-0 rounded-full bg-gray-900 px-3 py-1 text-xs font-semibold text-white disabled:opacity-40 dark:bg-gray-100 dark:text-gray-900 ${FOCUS}`}>{sending && !command ? t("Sending…") : t("Send")}</button>;
+
+  if (inline) {
+    return (
+      <form onSubmit={send} className="shrink-0 border-t border-gray-100 px-3 py-2 dark:border-gray-800">
+        {wallet.status !== "connected" || !wallet.address ? (
+          <div ref={guidance} tabIndex={-1} className="text-gray-500 outline-none dark:text-gray-400">{t("Connect a wallet to chat.")}</div>
+        ) : <>
+          <div ref={guidance} tabIndex={-1} id={helpId} role="status"
+            title={seconds > 0 ? t("Wait {n}s before sending again.", { n: num.commas(seconds) }) : undefined}
+            aria-label={seconds > 0 && !notice && canPost ? t("Wait {n}s before sending again.", { n: num.commas(seconds) }) : undefined}
+            className={statusMessage ? "mb-1.5 text-[11px] leading-4 text-gray-500 outline-none dark:text-gray-400" : "sr-only"}>
+            {statusMessage}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+            {ownHandle && <span className="shrink-0 text-[11px] font-semibold text-purple-600 dark:text-purple-400">{ownHandle}</span>}
+            <label htmlFor={inputId} className="sr-only">{t("Message")}</label>
+            <textarea ref={textarea} id={inputId} rows={1} value={draft} onChange={(event) => { setDraft(event.target.value); setNotice(null); }}
+              onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+              onKeyDown={(event) => {
+                // IME confirmation is text input, including Safari's legacy229
+                // event after compositionend. Shift+Enter keeps a normal newline.
+                if (event.key !== "Enter" || event.shiftKey || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }}
+              aria-describedby={helpId} aria-invalid={invalid}
+              className={`block min-h-8 min-w-[160px] flex-1 resize-none rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-sm leading-5 text-gray-900 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-100 ${FOCUS}`} />
+            <div className="flex shrink-0 items-center gap-2">
+              {emojiButtons}
+              <span className="tabular-nums text-[10px] text-gray-500 dark:text-gray-400">{t("{n}/{max}", { n: num.commas(length), max: CHAT_MAX_CODEPOINTS })}</span>
+              {submitButton}
+            </div>
+          </div>
+        </>}
+      </form>
+    );
+  }
+
   return (
     <form onSubmit={send} className="shrink-0 space-y-1.5 border-t border-gray-100 p-2.5 dark:border-gray-800">
       {wallet.status !== "connected" || !wallet.address ? (
@@ -370,18 +418,10 @@ function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, be
           aria-label={seconds > 0 && !notice && canPost ? t("Wait {n}s before sending again.", { n: num.commas(seconds) }) : undefined}
           className="h-6 min-w-0 flex-1 overflow-y-auto text-[11px] leading-3 text-gray-500 outline-none dark:text-gray-400">
           <div className="flex min-h-full items-center"><span>
-          {notice ?? (needsXcp ? t("Must hold 1 XCP to chat.") : !canPost ? <>
-            {session.status === "checking" ? t("Verifying wallet…") : session.status === "unauthenticated" ? t("Reconnect your wallet to verify again.") : t("Verify your wallet to chat.")}
-            {session.status === "unavailable" && <> {" "}<button type="button" onClick={() => session.retry()} className={`text-purple-600 hover:underline dark:text-purple-400 ${FOCUS}`}>{t("Retry verification")}</button></>}
-          </> : lines > CHAT_MAX_LINES ? t("Use at most {max} lines.", { max: CHAT_MAX_LINES })
-            : invalid ? t("Message must be 1–{max} characters.", { max: CHAT_MAX_CODEPOINTS })
-            : seconds > 0 ? t("Wait {n}s", { n: num.commas(seconds) }) : error)}
+          {statusMessage}
           </span></div>
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          {["🐸", "🌽", "🔥", "😂"].map((emoji) => <button key={emoji} type="button" disabled={!canPost} onClick={() => insertEmoji(emoji)} aria-label={t("Insert {emoji}", { emoji })}
-            className={`flex size-6 items-center justify-center rounded text-base leading-none hover:bg-gray-100 disabled:opacity-35 dark:hover:bg-gray-800 ${FOCUS}`}>{emoji}</button>)}
-        </div>
+        {emojiButtons}
         </div>
         <label htmlFor={inputId} className="sr-only">{t("Message")}</label>
         <textarea ref={textarea} id={inputId} rows={2} value={draft} onChange={(event) => { setDraft(event.target.value); setNotice(null); }}
@@ -399,7 +439,7 @@ function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, be
           <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[10px]">
             <span className="tabular-nums text-gray-500 dark:text-gray-400">{t("{n}/{max}", { n: num.commas(length), max: CHAT_MAX_CODEPOINTS })}</span>
           </span>
-          <button type="submit" disabled={!command && (!canPost || !text || length > CHAT_MAX_CODEPOINTS || sending || seconds > 0)} className={`min-h-8 rounded-full bg-gray-900 px-3 py-1 text-xs font-semibold text-white disabled:opacity-40 dark:bg-gray-100 dark:text-gray-900 ${FOCUS}`}>{sending && !command ? t("Sending…") : t("Send")}</button>
+          {submitButton}
         </div>
       </>}
     </form>

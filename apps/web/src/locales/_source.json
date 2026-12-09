@@ -1212,8 +1212,8 @@
     "app/[lang]/_components/launch-sections.tsx"
   ],
   "Chat": [
-    "components/chat-panel.tsx",
-    "components/site-presence.tsx"
+    "app/[lang]/_components/home-chat-bar.tsx",
+    "components/chat-panel.tsx"
   ],
   "Chat connections: {n}": [
     "components/chat-panel.tsx"
@@ -1226,9 +1226,6 @@
   ],
   "Chat messages": [
     "components/chat-panel.tsx"
-  ],
-  "Chat open": [
-    "app/[lang]/_components/home-chat-bar.tsx"
   ],
   "Check the amount, units, and decimal places.": [
     "components/compose-error.tsx"
@@ -1269,8 +1266,7 @@
     "components/ui/dialog.tsx"
   ],
   "Close chat": [
-    "components/chat-panel.tsx",
-    "components/site-presence.tsx"
+    "components/chat-panel.tsx"
   ],
   "Closed": [
     "app/[lang]/[asset]/_components/launch-view.tsx",
@@ -1293,6 +1289,7 @@
     "components/pending-dock.tsx"
   ],
   "Collapse chat": [
+    "app/[lang]/_components/home-chat-bar.tsx",
     "components/chat-panel.tsx"
   ],
   "collections with a minter in them": [
@@ -2216,9 +2213,6 @@
   "LIVE · {asset}": [
     "app/[lang]/[asset]/_components/scheduled-pulse.tsx"
   ],
-  "Live chat": [
-    "app/[lang]/_components/home-chat-bar.tsx"
-  ],
   "Load {amount} XCP via {address}": [
     "app/[lang]/dispense/_lib/use-dispense-router.ts"
   ],
@@ -2869,7 +2863,7 @@
   ],
   "Open chat": [
     "app/[lang]/_components/home-chat-bar.tsx",
-    "components/site-presence.tsx"
+    "components/chat-panel.tsx"
   ],
   "open LP": [
     "app/[lang]/activity/_components/activity-view.tsx"
@@ -3602,9 +3596,6 @@
   ],
   "Takes effect when it confirms. {tx}": [
     "app/[lang]/dispense/_components/bridge.tsx"
-  ],
-  "Talk launches, ask questions, or drop a $TICKER": [
-    "app/[lang]/_components/home-chat-bar.tsx"
   ],
   "Target": [
     "app/[lang]/[asset]/_components/launch-stats.tsx",

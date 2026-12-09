@@ -84,7 +84,15 @@ beforeEach(() => {
   boundary.desktop = true; boundary.locale = "en";
   boundary.wallet = { status: "connected", address: "wallet-one" };
   boundary.session = { address: "wallet-one" };
-  pages = { "/": {}, "/swap": {}, "/dispense": {}, "/PEPE": { asset: "PEPE" }, "/FROG": { asset: "FROG" }, "/DEAD": { asset: "DEAD", eligible: false } };
+  pages = {
+    "/": { asset: "/" },
+    "/swap": {},
+    "/dispense": {},
+    "/all": {},
+    "/PEPE": { asset: "PEPE" },
+    "/FROG": { asset: "FROG" },
+    "/DEAD": { asset: "DEAD", eligible: false },
+  };
   boundary.fetch.mockImplementation(async (url: string) => url === "/api/chat/moderation"
     ? Response.json({ bans: [{ authorId, handle: chatHandle(authorId), createdAt: Date.now() }], holderOnly: false })
     : Response.json({ address: boundary.wallet.address, authorId, handle: chatHandle(authorId), isAdmin: true, holderOnly: false, holdsMinimum: true }));
@@ -97,33 +105,24 @@ afterEach(async () => {
   vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
 
-describe("persistent site-wide chat navigation", () => {
-  it("opens zero sockets or identity reads on passive homepage and non-launch visits, then stays connected across / -> /PEPE -> /swap", async () => {
+describe("persistent homepage and launch-page chat navigation", () => {
+  it("keeps one socket and identity across / -> /PEPE -> /FROG -> /, then closes on non-chat routes", async () => {
     await mount("/");
-    expect(Socket.all).toHaveLength(0);
-    expect(boundary.fetch).not.toHaveBeenCalled();
-    expect(current.visible).toBe(false);
-    // Visitor opens chat on homepage -> connects 1 socket and switches smoothly across pages.
-    await act(() => current.openChat());
     expect(Socket.all).toHaveLength(1);
-    expect(current.floatingOpen).toBe(true);
     await act(() => Socket.all[0].open());
-    await navigate("/PEPE");
-    expect(current.expanded).toBe(true);
-    expect(current.floatingOpen).toBe(false);
-    expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
-    await navigate("/swap");
-    expect(current.expanded).toBe(false);
-    expect(current.floatingOpen).toBe(true);
-    expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
     expect(current.status).toBe("live");
-    // Closing chat releases the socket immediately.
-    await act(() => current.closeChat());
+    await navigate("/PEPE");
+    await navigate("/FROG");
+    await navigate("/");
+    expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
+    expect(current.status).toBe("live"); expect(current.identity?.authorId).toBe(authorId);
+    expect(boundary.fetch.mock.calls.filter(([url]) => url === "/api/chat")).toHaveLength(1);
+    await navigate("/swap");
     expect(Socket.all[0].closed).toBe(true);
     expect(current.status).toBe("offline");
   });
 
-  it("keeps one socket and identity across inline launch remounts and same-route clicks", async () => {
+  it("keeps one socket and identity across active launch remounts and same-route clicks", async () => {
     await mount(); await act(() => Socket.all[0].open());
     await navigate("/FROG"); await navigate("/FROG"); await navigate("/PEPE");
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
@@ -131,9 +130,9 @@ describe("persistent site-wide chat navigation", () => {
     expect(boundary.fetch.mock.calls.filter(([url]) => url === "/api/chat")).toHaveLength(1);
   });
 
-  it("keeps the socket throughout a genuinely slow suspended transition", async () => {
+  it("keeps the socket throughout a genuinely slow suspended transition from homepage or launch page", async () => {
     vi.useFakeTimers(); const wait = deferred(); pages["/FROG"].wait = wait.promise;
-    await mount(); await act(() => Socket.all[0].open());
+    await mount("/"); await act(() => Socket.all[0].open());
     await navigate("/FROG");
     await act(() => vi.advanceTimersByTimeAsync(65_000));
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
@@ -142,27 +141,40 @@ describe("persistent site-wide chat navigation", () => {
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
   });
 
-  it("preserves mobile-open state, drafts, retry identity, cooldown and moderation across pages", async () => {
-    boundary.desktop = false; await mount("/"); expect(Socket.all).toHaveLength(0);
-    await act(() => current.openChat()); await act(() => Socket.all[0].open());
+  it("preserves mobile-open state, drafts, retry identity, cooldown and moderation across launch pages and closes on non-chat routes", async () => {
+    boundary.desktop = false; await mount("/PEPE"); expect(Socket.all).toHaveLength(0);
+    await act(() => current.setOpen(true)); await act(() => Socket.all[0].open());
     const memory = { draft: "Unsent $FROG", request: { text: "Unsent $FROG", address: "wallet-one", id: "request-12345" }, cooldownUntil: Date.now() + 3000, error: "Retry later" };
     await act(() => { current.rememberDraft("wallet-one", memory); current.setShowBanned(true); });
     await act(() => current.moderation.load());
     await navigate("/FROG");
-    await navigate("/swap");
     expect(current.open).toBe(true); expect(current.drafts["wallet-one"]).toEqual(memory);
     expect(current.showBanned).toBe(true); expect(current.moderation.bans).toHaveLength(1);
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
-    await act(() => current.closeChat()); expect(Socket.all[0].closed).toBe(true);
+    await navigate("/swap");
+    expect(Socket.all[0].closed).toBe(true);
+    expect(current.status).toBe("offline");
     expect(current.drafts["wallet-one"]).toEqual(memory);
   });
 
-  it("does not auto-connect on refunded or non-launch pages until opened", async () => {
-    await mount("/DEAD"); expect(Socket.all).toHaveLength(0);
-    await navigate("/dispense"); expect(Socket.all).toHaveLength(0);
+  it("connects inline homepage chat on mobile unless collapsed, and closes when moving to a closed mobile launch bubble", async () => {
+    boundary.desktop = false;
+    await mount("/");
+    expect(Socket.all).toHaveLength(1);
+    await act(() => Socket.all[0].open());
+    expect(current.status).toBe("live");
+    await navigate("/PEPE");
+    expect(Socket.all[0].closed).toBe(true);
+    expect(current.status).toBe("offline");
   });
 
-  it.each(["/DEAD", "/dispense", "/NOPE"])("closes when leaving a desktop inline launch for %s without floating chat open", async (path) => {
+  it.each(["/DEAD", "/swap", "/dispense", "/all"])("opens zero sockets or identity reads on non-chat route %s", async (path) => {
+    await mount(path);
+    expect(Socket.all).toHaveLength(0);
+    expect(boundary.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["/DEAD", "/dispense", "/swap", "/NOPE"])("closes when leaving an eligible chat page for %s", async (path) => {
     await mount(); await navigate(path);
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(true);
     expect(current.status).toBe("offline");
@@ -187,20 +199,26 @@ describe("persistent site-wide chat navigation", () => {
 
   it("closes on collapse during a slow navigation and does not reopen at its destination", async () => {
     const wait = deferred(); pages["/FROG"].wait = wait.promise;
-    await mount(); await navigate("/FROG"); await act(() => current.setCollapsed(true));
+    await mount("/"); await navigate("/FROG"); await act(() => current.setCollapsed(true));
     expect(Socket.all[0].closed).toBe(true);
     await act(() => wait.resolve()); expect(Socket.all).toHaveLength(1);
     await act(() => current.setCollapsed(false)); expect(Socket.all).toHaveLength(2);
   });
 
-  it("keeps locale-aware asset links and closes inline sidebar when an eligible page becomes refunded", async () => {
+  it("keeps locale-aware homepage and asset links connected and closes when an eligible page becomes refunded", async () => {
     boundary.locale = "ja";
-    pages["/ja/PEPE"] = { asset: "PEPE" }; pages["/ja/FROG"] = { asset: "FROG" };
-    await mount("/ja/PEPE"); await navigate("/FROG");
+    pages["/ja"] = { asset: "/" };
+    pages["/ja/PEPE"] = { asset: "PEPE" };
+    pages["/ja/FROG"] = { asset: "FROG" };
+    await mount("/ja");
+    await navigate("/PEPE");
+    expect(boundary.router.push).toHaveBeenLastCalledWith("/ja/PEPE");
+    expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
+    await navigate("/FROG");
     expect(boundary.router.push).toHaveBeenLastCalledWith("/ja/FROG");
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
     pages["/ja/FROG"].eligible = false;
-    await act(() => root.render(<App initial="/ja/PEPE" />));
+    await act(() => root.render(<App initial="/ja" />));
     expect(Socket.all[0].closed).toBe(true);
   });
 });

@@ -1,11 +1,11 @@
 "use client";
 
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useTransition, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import type { ChatMessage } from "@launchpad/chat";
 import { useChat, useChatCollapsed, useChatIdentity, useChatModeration } from "@/hooks/use-chat";
 import { useLocale } from "@/lib/i18n/client";
-import { localePath } from "@/lib/i18n/locales";
+import { isLocale, localePath } from "@/lib/i18n/locales";
 import { useWallet } from "@/lib/wallet/wallet-context";
 import { useSession } from "@/providers/session-context";
 
@@ -24,81 +24,72 @@ export interface ChatDraftMemory {
   error: string | null;
 }
 
-type Registration = { asset: string; inline: boolean };
+/** Homepage (with or without a locale prefix) mounts the inline wide chat. */
+function isHomePath(pathname: string): boolean {
+  const parts = pathname.split("/").filter(Boolean);
+  if (isLocale(parts[0])) parts.shift();
+  return parts.length === 0;
+}
+
+/** A possible asset route still needs its resolved LaunchView's phase check. */
+function assetForPath(pathname: string): string | null {
+  const parts = pathname.split("/").filter(Boolean);
+  if (isLocale(parts[0])) parts.shift();
+  return parts.length === 1 && /^[B-Z][A-Z]{3,11}$/.test(parts[0]) ? parts[0] : null;
+}
+
+function routeForPath(pathname: string): string | null {
+  return isHomePath(pathname) ? "/" : assetForPath(pathname);
+}
+
+type Registration = { asset: string; eligible: boolean };
 type ChatContextValue = ReturnType<typeof useChatState>;
 const ChatContext = createContext<ChatContextValue | null>(null);
-// LaunchView only reports whether it mounts an inline desktop sidebar slot;
-// incoming chat frames should not make the market view rerender.
-const ChatRouteContext = createContext<((asset: string, inline: boolean) => () => void) | null>(null);
+// Pages only report their eligibility; incoming chat frames should not make the
+// entire market view rerender just to keep that registration alive.
+const ChatRouteContext = createContext<((asset: string, eligible: boolean) => () => void) | null>(null);
 
 function useChatState() {
+  const pathname = usePathname();
   const router = useRouter();
   const locale = useLocale();
-  const [, startNavigation] = useTransition();
+  const [pending, startNavigation] = useTransition();
   const desktop = useSyncExternalStore(subscribeDesktop, desktopSnapshot, () => false);
-  // Site-wide floating modal/sheet state: starts closed so passive visitors and
-  // crawlers open zero chat WebSockets. Persists across client-side navigations
-  // because ChatProvider lives in the locale layout.
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useChatCollapsed();
+  const expanded = desktop && !collapsed;
+  const visible = expanded || (!desktop && open);
+  const route = routeForPath(pathname);
+  // Homepage renders an inline chat card on both desktop and mobile unless
+  // collapsed; active launch pages render the desktop right sidebar or mobile sheet.
+  const routeVisible = route === "/" ? !collapsed : visible;
+  const [active, setActive] = useState(false);
   const registration = useRef<Registration | null>(null);
-  const [hasInlineSlot, setHasInlineSlot] = useState(false);
-  const registerRoute = useCallback((asset: string, inline: boolean) => {
-    const current = { asset, inline };
+  const [registrationVersion, setRegistrationVersion] = useState(0);
+  const registerRoute = useCallback((asset: string, eligible: boolean) => {
+    const current = { asset, eligible };
     registration.current = current;
-    setHasInlineSlot(inline);
+    setRegistrationVersion((version) => version + 1);
     return () => {
       if (registration.current !== current) return;
       registration.current = null;
-      setHasInlineSlot(false);
+      setRegistrationVersion((version) => version + 1);
     };
   }, []);
 
-  // Desktop active launch pages show the inline right sidebar when not collapsed.
-  // Everywhere else (non-launch desktop pages, refunded launches, and all mobile
-  // viewports), chat opens in the floating modal/sheet when `open` is true.
-  // Child layout effects batch unregister + register in the same commit, so
-  // `visible` stays continuously true across active launch navigations.
-  const expanded = desktop && hasInlineSlot && !collapsed;
-  const floatingOpen = open && !expanded;
-  const visible = expanded || floatingOpen;
-  const active = visible;
-
-  const returnFocus = useRef<HTMLElement | null>(null);
-
-  const openChat = useCallback(() => {
-    if (typeof document !== "undefined" && document.activeElement instanceof HTMLElement) {
-      returnFocus.current = document.activeElement;
+  useEffect(() => {
+    // Read the ref after child layout effects have registered the committed
+    // page. A destination remount must not briefly deactivate the transport.
+    const page = registration.current;
+    const next = !routeVisible || !route ? false : page?.asset === route ? page.eligible : pending ? null : false;
+    if (next !== null) {
+      // This bridges child layout registration to the socket effect. Deriving
+      // it during render can close a socket before its new page registers.
+      setActive(next);
     }
-    if (desktop && registration.current?.inline) {
-      setCollapsed(false);
-    } else {
-      setOpen(true);
-      if (desktop) setCollapsed(false);
-    }
-  }, [desktop, setCollapsed]);
-
-  const restoreFocus = useCallback(() => {
-    const target = returnFocus.current;
-    returnFocus.current = null;
-    if (target?.isConnected) {
-      target.focus();
-      return true;
-    }
-    return false;
-  }, []);
-
-  const closeChat = useCallback(() => {
-    setOpen(false);
-    if (desktop && registration.current?.inline) {
-      setCollapsed(true);
-    }
-  }, [desktop, setCollapsed]);
-
-  const toggleChat = useCallback(() => {
-    if (visible) closeChat();
-    else openChat();
-  }, [visible, openChat, closeChat]);
+    // A real router transition can outlast ordinary reconnect delays. Keep
+    // the existing socket until it commits, cancels, or reaches an error page.
+  }, [route, routeVisible, pending, registrationVersion]);
 
   const navigateAsset = useCallback((href: string) => {
     startNavigation(() => router.push(localePath(locale, href)));
@@ -137,18 +128,11 @@ function useChatState() {
     showBanned,
     setShowBanned,
     desktop,
-    hasInlineSlot,
     expanded,
-    floatingOpen,
-    visible,
     collapsed,
     setCollapsed,
     open,
     setOpen,
-    openChat,
-    closeChat,
-    toggleChat,
-    restoreFocus,
     drafts,
     rememberDraft,
     navigateAsset,
@@ -156,7 +140,7 @@ function useChatState() {
   };
 }
 
-/** The locale layout survives page changes; pages only own an optional inline slot. */
+/** The locale layout survives page changes; homepage and launch pages own their UI. */
 export function ChatProvider({ children }: { children: ReactNode }) {
   const value = useChatState();
   return <ChatRouteContext.Provider value={value.registerRoute}><ChatContext.Provider value={value}>{children}</ChatContext.Provider></ChatRouteContext.Provider>;
@@ -168,9 +152,9 @@ export function useChatContext() {
   return context;
 }
 
-/** Register whether a resolved launch mounts the inline desktop chat sidebar. */
-export function useChatRoute(asset: string, inline: boolean) {
+/** Register a route that owns chat ("/" on homepage, or each resolved launch). */
+export function useChatRoute(asset: string, eligible: boolean) {
   const registerRoute = useContext(ChatRouteContext);
   if (!registerRoute) throw new Error("ChatProvider is missing");
-  useLayoutEffect(() => registerRoute(asset, inline), [registerRoute, asset, inline]);
+  useLayoutEffect(() => registerRoute(asset, eligible), [registerRoute, asset, eligible]);
 }

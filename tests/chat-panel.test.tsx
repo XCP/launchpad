@@ -2,7 +2,7 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatPanel, SiteChat } from "@/components/chat-panel";
+import { ChatPanel } from "@/components/chat-panel";
 import { SitePresenceBadge } from "@/components/site-presence";
 import { HomeChatBar } from "@/app/[lang]/_components/home-chat-bar";
 import { LocaleProvider } from "@/lib/i18n/client";
@@ -70,7 +70,7 @@ async function render() {
   await act(async () => root.render(<LocaleProvider locale="en" messages={{}}><ChatProvider><ChatTestPage /></ChatProvider></LocaleProvider>));
   await act(() => window.dispatchEvent(new StorageEvent("storage", { key: null })));
 }
-function ChatTestPage() { useChatRoute("SAMPLE", true); return <><ChatPanel /><SitePresenceBadge /><SiteChat /></>; }
+function ChatTestPage() { useChatRoute("SAMPLE", true); return <ChatPanel />; }
 async function click(node: HTMLElement) { expect(node).toBeTruthy(); await act(() => node.click()); }
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.getAttribute("aria-label") === label || node.textContent === label)!;
 const input = () => document.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -569,34 +569,52 @@ describe("chat connections and private moderation", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("true");
   });
 
-  it("shows online count beside Chat in the bottom-left pill and opens site-wide chat from Homepage Chat bar with 0 idle sockets", async () => {
+  it("keeps SitePresenceBadge static and non-clickable with zero chat sockets", async () => {
+    boundary.pathname = "/swap";
+    await act(async () => root.render(
+      <LocaleProvider locale="en" messages={{}}>
+        <ChatProvider>
+          <SitePresenceBadge />
+        </ChatProvider>
+      </LocaleProvider>,
+    ));
+    expect(document.body.textContent).toBe("");
+    expect(chatSockets()).toHaveLength(0);
+    await act(() => { presenceSockets()[0].open(); presenceSockets()[0].frame({ type: "count", count: 7 }); });
+    expect(document.body.textContent).toContain("7 online");
+    expect(document.body.textContent).not.toContain("Chat");
+    expect(document.querySelector("button")).toBeNull();
+    expect(chatSockets()).toHaveLength(0);
+  });
+
+  it("renders homepage inline chat without a dialog, collapses to a single-line bar, closes the socket, and preserves drafts", async () => {
     boundary.pathname = "/";
     await act(async () => root.render(
       <LocaleProvider locale="en" messages={{}}>
         <ChatProvider>
           <HomeChatBar />
-          <SitePresenceBadge />
-          <SiteChat />
         </ChatProvider>
       </LocaleProvider>,
     ));
     await act(() => window.dispatchEvent(new StorageEvent("storage", { key: null })));
-    expect(chatSockets()).toHaveLength(0);
-    expect(boundary.identity).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("Live chat");
-    expect(document.body.textContent).toContain("Chat");
-    // Presence count arrives on /ws/presence and updates the bottom-left button.
-    await act(() => { presenceSockets()[0].open(); presenceSockets()[0].frame({ type: "count", count: 7 }); });
-    expect(document.body.textContent).toContain("7 online");
-    expect(chatSockets()).toHaveLength(0);
-    // Clicking the Homepage Chat bar opens the floating chat dialog and connects 1 chat socket.
-    await click([...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.includes("Live chat"))!);
-    expect(document.querySelector('[role="dialog"]')).toBeTruthy();
-    expect(chatSockets()).toHaveLength(1);
-    expect(document.body.textContent).toContain("Chat open");
-    // Clicking Close chat closes the dialog and releases the chat socket.
-    await click(button("Close chat"));
+    expect(document.querySelector("[data-home-chat]")).toBeTruthy();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(newestSocket().closed).toBe(true);
+    expect(chatSockets()).toHaveLength(1);
+    await act(() => { newestSocket().open(); newestSocket().frame({ type: "history", messages: [message(1, "homepage inline msg")], count: 4 }); });
+    expect(transcript().textContent).toContain("homepage inline msg");
+    expect(document.querySelector('[aria-label="Chat connections: 4"]')).toBeTruthy();
+    await type("draft from home");
+    // Collapsing shrinks to a single-line bar and closes the WebSocket.
+    const first = newestSocket();
+    await click(button("Collapse chat"));
+    expect(first.closed).toBe(true);
+    expect(transcript()).toBeNull();
+    expect(localStorage.getItem("xcpfun:chat-collapsed:v1")).toBe("1");
+    expect(button("Open chat")).toBeTruthy();
+    // Re-expanding reconnects and restores the draft inline.
+    await click(button("Open chat"));
+    expect(chatSockets()).toHaveLength(2);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(input().value).toBe("draft from home");
   });
 });

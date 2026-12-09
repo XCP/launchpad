@@ -1,37 +1,39 @@
-# Shared site-wide chat
+# Shared chat
 
-One global room is available across the entire site. On desktop active launch
-pages (`scheduled`, `minting`, and `graduated`), chat appears as an inline right
-sidebar. Everywhere else on desktop (the homepage, `/all`, `/swap`, `/limit`,
-`/dispense`, `/stats`, `/profile`, refunded launches, etc.) and on smaller
-screens everywhere, the bottom-left presence/chat pill (`● N online | 💬 Chat`)
-and the homepage chat bar open the same shared room in a floating dialog or
-bottom sheet. Anyone can read. Posting requires a server-verified wallet session
-matching the currently selected address. By default there is no token-holding
-requirement (`0 XCP`), and admins can toggle **Holder-only (1 XCP)** mode live
-without a deploy or page reload.
+One global room appears in two places: as a compact full-width inline panel on
+the homepage (right below the search toolbar) and on active launch pages
+(`scheduled`, `minting`, and `graduated`), where it keeps its desktop right
+sidebar, collapsed bottom-right `💬 Chat` bubble, and mobile bottom sheet.
+Non-chat pages (`/all`, `/swap`, `/limit`, `/dispense`, `/stats`, `/faq`,
+`/docs`, `/profile`, and refunded launches) render no chat UI and open zero
+chat WebSockets. The bottom-left `● N online` site presence badge remains an
+independent, non-clickable ambient indicator. Anyone can read. Posting requires
+a server-verified wallet session matching the currently selected address. By
+default there is no token-holding requirement (`0 XCP`), and admins can toggle
+**Holder-only (1 XCP)** mode live without a deploy or page reload.
 
-Desktop launch-page readers can collapse the sidebar and reopen it from the
-bottom-left chat pill; that preference is local to their browser. On non-launch
-pages and on mobile everywhere, chat starts closed so passive visitors and
-crawlers open zero chat WebSockets and make zero `/api/chat` requests. Once a
-visitor opens chat, the open state persists across client-side navigations so
-the socket, draft, retry key, and cooldown stay intact as they browse between
-pages (`/` -> `/ASSET` -> `/swap`). Closing or collapsing chat immediately
-releases the socket. The site presence badge remains independent of the chat
-room socket; the chat header counts open chat connections, not distinct people:
-a reader with two tabs can count twice. Count changes reuse the same WebSocket.
-Join/leave bursts are coalesced into at most one presence broadcast per five
-seconds, with a single trailing flush so a quiet room does not keep a stale
-count indefinitely. This briefly delays hibernation during a burst; there is no
-periodic server timer or presence database write.
+Readers can collapse the homepage inline panel or the desktop launch-page
+sidebar and reopen it anytime; that preference is local to their browser and
+shared between both surfaces. Collapsing chat immediately closes the WebSocket.
+On mobile launch pages, the bottom-right `💬 Chat` bubble opens a bottom sheet
+and owns no WebSocket while closed. Navigating between the homepage and an
+active launch page (or between two active launch pages) keeps the same socket,
+draft, retry key, cooldown, and identity intact without reconnecting. Leaving
+for a non-chat or refunded page closes the socket immediately. The site
+presence badge remains independent of the chat room socket; the chat header
+counts open chat connections, not distinct people: a reader with two tabs can
+count twice. Count changes reuse the same WebSocket. Join/leave bursts are
+coalesced into at most one presence broadcast per five seconds, with a single
+trailing flush so a quiet room does not keep a stale count indefinitely. This
+briefly delays hibernation during a burst; there is no periodic server timer or
+presence database write.
 
-The locale layout owns the chat session and hosts the floating chat dialog.
-Following a confirmed `$ASSET` link keeps the socket, draft, retry key,
-cooldown, and open state through client-side navigation. Navigation retention
-uses the router's transition rather than a short grace timer. If a `loading.tsx`
-boundary is added later, extend the lifecycle tests to cover its early-commit
-behavior.
+The locale layout owns the chat session, while the homepage and active launch
+pages own their UI. Following a confirmed `$ASSET` link keeps the socket,
+draft, retry key, cooldown, and collapse state through client-side navigation.
+Navigation retention uses the router's transition rather than a short grace
+timer. If a `loading.tsx` boundary is added later, extend the lifecycle tests
+to cover its early-commit behavior.
 
 ## Transport and identity
 
