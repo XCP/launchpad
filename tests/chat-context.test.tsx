@@ -106,8 +106,10 @@ afterEach(async () => {
 });
 
 describe("persistent homepage and launch-page chat navigation", () => {
-  it("keeps one socket and identity across / -> /PEPE -> /FROG -> /, then closes on non-chat routes", async () => {
+  it("keeps one socket and identity across / (when opened) -> /PEPE -> /FROG -> /, then closes on non-chat routes", async () => {
     await mount("/");
+    expect(Socket.all).toHaveLength(0);
+    await act(() => current.setHomeOpen(true));
     expect(Socket.all).toHaveLength(1);
     await act(() => Socket.all[0].open());
     expect(current.status).toBe("live");
@@ -132,7 +134,7 @@ describe("persistent homepage and launch-page chat navigation", () => {
 
   it("keeps the socket throughout a genuinely slow suspended transition from homepage or launch page", async () => {
     vi.useFakeTimers(); const wait = deferred(); pages["/FROG"].wait = wait.promise;
-    await mount("/"); await act(() => Socket.all[0].open());
+    await mount("/"); await act(() => current.setHomeOpen(true)); await act(() => Socket.all[0].open());
     await navigate("/FROG");
     await act(() => vi.advanceTimersByTimeAsync(65_000));
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
@@ -157,9 +159,11 @@ describe("persistent homepage and launch-page chat navigation", () => {
     expect(current.drafts["wallet-one"]).toEqual(memory);
   });
 
-  it("connects inline homepage chat on mobile unless collapsed, and closes when moving to a closed mobile launch bubble", async () => {
+  it("connects inline homepage chat on mobile once opened, and closes when moving to a closed mobile launch bubble", async () => {
     boundary.desktop = false;
     await mount("/");
+    expect(Socket.all).toHaveLength(0);
+    await act(() => current.setHomeOpen(true));
     expect(Socket.all).toHaveLength(1);
     await act(() => Socket.all[0].open());
     expect(current.status).toBe("live");
@@ -199,7 +203,7 @@ describe("persistent homepage and launch-page chat navigation", () => {
 
   it("closes on collapse during a slow navigation and does not reopen at its destination", async () => {
     const wait = deferred(); pages["/FROG"].wait = wait.promise;
-    await mount("/"); await navigate("/FROG"); await act(() => current.setCollapsed(true));
+    await mount("/PEPE"); await navigate("/FROG"); await act(() => current.setCollapsed(true));
     expect(Socket.all[0].closed).toBe(true);
     await act(() => wait.resolve()); expect(Socket.all).toHaveLength(1);
     await act(() => current.setCollapsed(false)); expect(Socket.all).toHaveLength(2);

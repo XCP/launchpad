@@ -188,6 +188,20 @@ export class ChatRoom extends DurableObject<Env> {
     return result;
   }
 
+  /** Read-only snapshot for the edge-cached homepage preview strip (0 sockets). */
+  async preview(limit = 5): Promise<{ messages: ChatMessage[]; count: number }> {
+    if (this.env.CHAT_ENABLED !== "true") return { messages: [], count: 0 };
+    const cap = Math.max(1, Math.min(10, Math.floor(limit) || 5));
+    const rows = this.ctx.storage.sql
+      .exec<MessageRow>(
+        "SELECT id, author_id, handle, text, created_at FROM chat_messages ORDER BY seq DESC LIMIT ?",
+        cap,
+      )
+      .toArray()
+      .reverse();
+    return { messages: rows.map(messageFromRow), count: this.readers().length };
+  }
+
   /** Private bindings only; the web worker verifies the administrator session. */
   async listBans(): Promise<ChatBan[]> {
     return this.ctx.storage.sql.exec<BanRow>("SELECT author_id, created_at FROM chat_bans ORDER BY created_at, author_id").toArray().map(banFromRow);

@@ -56,13 +56,14 @@ function useChatState() {
   const [pending, startNavigation] = useTransition();
   const desktop = useSyncExternalStore(subscribeDesktop, desktopSnapshot, () => false);
   const [open, setOpen] = useState(false);
+  const [homeOpen, setHomeOpen] = useState(false);
   const [collapsed, setCollapsed] = useChatCollapsed();
   const expanded = desktop && !collapsed;
   const visible = expanded || (!desktop && open);
   const route = routeForPath(pathname);
-  // Homepage renders an inline chat card on both desktop and mobile unless
-  // collapsed; active launch pages render the desktop right sidebar or mobile sheet.
-  const routeVisible = route === "/" ? !collapsed : visible;
+  // Homepage starts collapsed behind a zero-socket preview bar until clicked;
+  // active launch pages render the desktop right sidebar or mobile sheet.
+  const routeVisible = route === "/" ? homeOpen : visible;
   const [active, setActive] = useState(false);
   const registration = useRef<Registration | null>(null);
   const [registrationVersion, setRegistrationVersion] = useState(0);
@@ -133,6 +134,8 @@ function useChatState() {
     setCollapsed,
     open,
     setOpen,
+    homeOpen,
+    setHomeOpen,
     drafts,
     rememberDraft,
     navigateAsset,

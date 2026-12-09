@@ -10,6 +10,7 @@ import { currentHeight } from "#api/indexer/height";
 import { activityRoute } from "#api/read/activity";
 import { listMarketAssets } from "#api/queries/activity";
 import { launchesRoute } from "#api/read/launches";
+import { chatRoute } from "#api/read/chat";
 import { fxRoute } from "#api/read/fx";
 import { pricesRoute } from "#api/read/prices";
 import { communitiesRoute } from "#api/read/communities";
@@ -82,6 +83,7 @@ app.use("*", async (c, next) => {
 app.get("/", (c) => c.text("launchpad-api ok"));
 app.get("/health", (c) => c.text("ok"));
 app.route("/", launchesRoute);
+app.route("/", chatRoute);
 app.route("/", fxRoute);
 app.route("/", pricesRoute);
 app.route("/", communitiesRoute);

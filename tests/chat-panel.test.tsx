@@ -587,8 +587,15 @@ describe("chat connections and private moderation", () => {
     expect(chatSockets()).toHaveLength(0);
   });
 
-  it("renders homepage inline chat without a dialog, collapses to a single-line bar, closes the socket, and preserves drafts", async () => {
+  it("starts homepage chat collapsed with a zero-socket preview bar, expands inline on click, collapses cleanly, and preserves drafts", async () => {
     boundary.pathname = "/";
+    const baseFetch = boundary.fetch.getMockImplementation()!;
+    boundary.fetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/v2/chat/preview")) {
+        return new Response(JSON.stringify({ result: { messages: [message(10, "live preview strolling by")], count: 7 } }), { status: 200 });
+      }
+      return baseFetch(input, init);
+    });
     await act(async () => root.render(
       <LocaleProvider locale="en" messages={{}}>
         <ChatProvider>
@@ -599,17 +606,23 @@ describe("chat connections and private moderation", () => {
     await act(() => window.dispatchEvent(new StorageEvent("storage", { key: null })));
     expect(document.querySelector("[data-home-chat]")).toBeTruthy();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(chatSockets()).toHaveLength(0);
+    expect(transcript()).toBeNull();
+    expect(document.querySelector("[data-home-chat-preview]")?.textContent).toContain("live preview strolling by");
+    expect(document.querySelector('[aria-label="Chat connections: 7"]')).toBeTruthy();
+    // Clicking the preview bar expands inline and opens the live WebSocket.
+    await click(button("Open chat"));
     expect(chatSockets()).toHaveLength(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     await act(() => { newestSocket().open(); newestSocket().frame({ type: "history", messages: [message(1, "homepage inline msg")], count: 4 }); });
     expect(transcript().textContent).toContain("homepage inline msg");
     expect(document.querySelector('[aria-label="Chat connections: 4"]')).toBeTruthy();
     await type("draft from home");
-    // Collapsing shrinks to a single-line bar and closes the WebSocket.
+    // Collapsing shrinks back to the preview bar and closes the WebSocket.
     const first = newestSocket();
     await click(button("Collapse chat"));
     expect(first.closed).toBe(true);
     expect(transcript()).toBeNull();
-    expect(localStorage.getItem("xcpfun:chat-collapsed:v1")).toBe("1");
     expect(button("Open chat")).toBeTruthy();
     // Re-expanding reconnects and restores the draft inline.
     await click(button("Open chat"));

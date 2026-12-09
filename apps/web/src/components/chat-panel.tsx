@@ -95,8 +95,10 @@ export function ChatContent({ messages, status, connections, acceptMessage, iden
       <div className={`flex shrink-0 items-center justify-between gap-2 border-b border-gray-100 px-3 ${inline ? "py-1.5" : "py-2"} dark:border-gray-800`}>
         <h2 id={titleId} className="flex min-w-0 items-center gap-1.5 font-semibold">
           {inline && <span aria-hidden="true">💬</span>}
-          {t("Chat")}
-          {connections !== null && <span aria-label={t("Chat connections: {n}", { n: num.commas(connections) })} title={t("Approximate number of open chat connections.")} className="text-[10px] font-normal tabular-nums text-gray-500 dark:text-gray-400">({num.commas(connections)})</span>}
+          <span className="inline-flex min-w-0 items-baseline gap-1.5">
+            <span>{t("Chat")}</span>
+            {connections !== null && <span aria-label={t("Chat connections: {n}", { n: num.commas(connections) })} title={t("Approximate number of open chat connections.")} className="text-[10px] font-normal leading-none tabular-nums text-gray-500 dark:text-gray-400">({num.commas(connections)})</span>}
+          </span>
         </h2>
         <div className="flex min-w-0 items-center gap-2">
           <span role="status" className="inline-flex min-w-0 items-center gap-1 text-[11px] text-gray-500 dark:text-gray-400">{status === "live" && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-purple-500" />}{statusText}</span>
@@ -105,7 +107,7 @@ export function ChatContent({ messages, status, connections, acceptMessage, iden
       </div>
       <div ref={transcript} role="log" aria-label={t("Chat messages")} aria-live="polite" aria-relevant="additions" tabIndex={0}
         onScroll={(event) => { const node = event.currentTarget; follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48; }}
-        className={`${inline ? "h-36 py-1.5" : "min-h-0 flex-1 py-2"} overflow-y-auto overscroll-contain px-3 ${FOCUS}`}>
+        className={`${inline ? "h-64 py-2" : "min-h-0 flex-1 py-2"} overflow-y-auto overscroll-contain px-3 ${FOCUS}`}>
         {shown.length === 0 && <p className={inline ? "py-2 text-gray-500 dark:text-gray-400" : "py-3 text-gray-500 dark:text-gray-400"}>{t("No messages to show.")}</p>}
         {shown.map((message) => (
           <p key={message.id} title={new Date(message.createdAt).toLocaleString(num.intl, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} className={`group -mx-1 overflow-clip px-1 ${inline ? "py-0.5 leading-snug" : "py-1 leading-relaxed"} [overflow-wrap:anywhere]`}>
