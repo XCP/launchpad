@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { ChatContent } from "@/components/chat-panel";
+import { ChatContent, ChatPanel } from "@/components/chat-panel";
 import { useT } from "@/lib/i18n/client";
 import { useNumbers } from "@/lib/i18n/numbers";
 import { useChatContext, useChatRoute } from "@/providers/chat-context";
@@ -27,11 +27,11 @@ export function HomeChatBar() {
   const titleId = useId();
   useChatRoute("/", true);
   const chat = useChatContext();
-  const { homeOpen, setHomeOpen } = chat;
+  const { desktop, homeOpen, setHomeOpen } = chat;
   const [previewCount, setPreviewCount] = useState<number | null>(null);
 
   useEffect(() => {
-    if (homeOpen) return;
+    if (!desktop || homeOpen) return;
     let active = true;
     const load = async () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
@@ -56,16 +56,24 @@ export function HomeChatBar() {
       clearInterval(poll);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [homeOpen]);
+  }, [desktop, homeOpen]);
 
   useEffect(() => {
-    if (!homeOpen) return;
+    if (!desktop || !homeOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setHomeOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [homeOpen, setHomeOpen]);
+  }, [desktop, homeOpen, setHomeOpen]);
+
+  if (!desktop) {
+    return (
+      <div data-home-chat>
+        <ChatPanel />
+      </div>
+    );
+  }
 
   return (
     <div data-home-chat>

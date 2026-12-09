@@ -61,9 +61,9 @@ function useChatState() {
   const expanded = desktop && !collapsed;
   const visible = expanded || (!desktop && open);
   const route = routeForPath(pathname);
-  // Homepage starts collapsed behind a zero-socket preview bar until clicked;
-  // active launch pages render the desktop right sidebar or mobile sheet.
-  const routeVisible = route === "/" ? homeOpen : visible;
+  // Mobile uses the identical bottom sheet (`open`) on both homepage and launch
+  // pages. Desktop keeps homepage (`homeOpen`) independent of the launch sidebar.
+  const routeVisible = route === "/" ? (desktop ? homeOpen : open) : visible;
   const [active, setActive] = useState(false);
   const registration = useRef<Registration | null>(null);
   const [registrationVersion, setRegistrationVersion] = useState(0);

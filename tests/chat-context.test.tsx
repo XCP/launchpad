@@ -159,15 +159,19 @@ describe("persistent homepage and launch-page chat navigation", () => {
     expect(current.drafts["wallet-one"]).toEqual(memory);
   });
 
-  it("connects inline homepage chat on mobile once opened, and closes when moving to a closed mobile launch bubble", async () => {
+  it("uses the shared mobile sheet across homepage and launch pages, staying connected on navigation", async () => {
     boundary.desktop = false;
     await mount("/");
     expect(Socket.all).toHaveLength(0);
-    await act(() => current.setHomeOpen(true));
+    await act(() => current.setOpen(true));
     expect(Socket.all).toHaveLength(1);
     await act(() => Socket.all[0].open());
     expect(current.status).toBe("live");
     await navigate("/PEPE");
+    expect(Socket.all).toHaveLength(1);
+    expect(Socket.all[0].closed).toBe(false);
+    expect(current.status).toBe("live");
+    await navigate("/swap");
     expect(Socket.all[0].closed).toBe(true);
     expect(current.status).toBe("offline");
   });
