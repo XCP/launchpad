@@ -31,18 +31,18 @@ const LINKS = [
  *  what you came to do on the left, what you look up on the right.
  *
  *  Docs is not here. It is the longest word of the four in most languages
- *  (DocumentaciÃ³n, Ð”Ð¾ÐºÑƒÐ¼ÐµÐ½Ñ‚Ð°Ñ†Ñ–Ñ, ãƒ‰ã‚­ãƒ¥ãƒ¡ãƒ³ãƒˆ) and the least urgent: nobody
+ *  (Documentación, Документація, ドキュメント) and the least urgent: nobody
  *  arrives needing the specification, and the people who do want it will
  *  find it. Dropping one item buys every language the room the English row
- *  never needed, and it still has two homes â€” the phone menu and the
- *  footer â€” so nothing became unreachable. */
+ *  never needed, and it still has two homes — the phone menu and the
+ *  footer — so nothing became unreachable. */
 const SECONDARY = [
   { href: "/activity", label: msg("Activity") },
   { href: "/stats", label: msg("Stats") },
   { href: "/faq", label: msg("FAQ") },
 ];
 
-/** Both chips are links in the header rather than in this row â€” but the phone
+/** Both chips are links in the header rather than in this row — but the phone
  *  menu still needs them as destinations, since a chip is a teaser and the
  *  menu is the actual index of the site. Rewards especially: on a phone the
  *  chip is the ONLY way to reach it, and the chip stands aside whenever
@@ -108,10 +108,10 @@ export function SiteHeader() {
             {/* Matches the favicon, so the tab and the header read as the same
                 site at a glance. aria-hidden because the wordmark beside it
                 already says the name. */}
-            <span aria-hidden>ðŸŽ‰</span>
+            <span aria-hidden>🎉</span>
             {/* One flex item, not two. A bare text node beside a span becomes
                 its own anonymous flex item, so the row's gap was landing
-                between XCP and .FUN â€” it reads as a domain, so it can't. */}
+                between XCP and .FUN — it reads as a domain, so it can't. */}
             <span>
               XCP<span className="text-purple-600 dark:text-purple-400">.FUN</span>
             </span>
