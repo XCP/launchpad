@@ -31,6 +31,7 @@
  * mutable state can.
  */
 import { one, q } from "#api/db";
+import { COUNTERPARTY_READ_LIMIT, mapWithConcurrency } from "#api/integrations/cooldown";
 import { fetchAssetOrders, fetchBlockHashes, type CpOrder } from "#api/integrations/counterparty";
 
 /**
@@ -182,12 +183,10 @@ export async function syncOrders(
 
   const before = (await fetchBlockHashes(1))[0];
   if (!before?.ledger_hash) throw new Error("Cannot verify order snapshot tip");
-  const books = await Promise.all(
-    worklist.map((asset) =>
-      fetchAssetOrders(asset)
-        .then((orders) => ({ asset, orders }))
-        .catch(() => null),
-    ),
+  const books = await mapWithConcurrency(worklist, COUNTERPARTY_READ_LIMIT, (asset) =>
+    fetchAssetOrders(asset)
+      .then((orders) => ({ asset, orders }))
+      .catch(() => null),
   );
 
   const after = (await fetchBlockHashes(1))[0];

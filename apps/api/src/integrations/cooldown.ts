@@ -4,9 +4,37 @@
 let notBefore = 0;
 const DEFAULT_COOLDOWN_MS = 30_000;
 export const COUNTERPARTY_READ_TIMEOUT_MS = 15_000;
-const READ_LIMIT = 2;
+export const COUNTERPARTY_READ_LIMIT = 2;
+const READ_LIMIT = COUNTERPARTY_READ_LIMIT;
 const active = new Map<() => void, number>();
 const queued: Array<{ admit: () => void; reject: (error: unknown) => void }> = [];
+
+/**
+ * Run async work over a list with bounded concurrency. Dispatching 50 markets
+ * via unbounded `Promise.all` behind `READ_LIMIT = 2` starts every caller's
+ * 15s read deadline at t=0, starving tail markets in the admission queue.
+ * Pulling work in a 2-worker pool lets each read start its timer when a slot
+ * is actually free while keeping `acquireCounterpartyRead`'s admission bound.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  const workers = Math.max(1, Math.min(limit, items.length));
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        results[index] = await worker(items[index]!, index);
+      }
+    }),
+  );
+  return results;
+}
 
 function drain(): void {
   // Workers can cancel an invocation without running its timers or finally

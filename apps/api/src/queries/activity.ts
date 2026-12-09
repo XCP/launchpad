@@ -120,14 +120,22 @@ export function listRecentTrades(
   asset?: string,
 ): Promise<RecentTradeRow[]> {
   const assetWhere = asset ? "AND e.asset = ?3" : "";
+  // Correlated scalar subquery instead of LEFT JOIN launches ON l.asset = e.asset:
+  // since migration 0016 dropped uniqueness on launches(asset) for relaunched
+  // tickers, a plain LEFT JOIN duplicates every trade row per incarnation.
   return q<RecentTradeRow>(
     db,
     `SELECT e.event, e.tx_hash, e.asset, e.address, e.block_index,
             e.token_delta, e.xcp_delta, e.kind, e.counterparty_address,
             ${VENUE} AS venue,
-            COALESCE(l.divisible, 1) AS divisible
+            COALESCE(
+              (SELECT l.divisible FROM launches l
+                WHERE l.asset = e.asset
+                ORDER BY (l.conforming = 1) DESC, l.tx_index DESC
+                LIMIT 1),
+              1
+            ) AS divisible
        FROM asset_events e
-       LEFT JOIN launches l ON l.asset = e.asset
       WHERE e.primary_actor = 1
         ${assetWhere}
       ORDER BY e.block_index DESC, e.tx_index DESC, e.event_index DESC, e.id DESC
@@ -234,14 +242,21 @@ export function listRecentOrders(
   limit: number,
   offset: number,
 ): Promise<OrderRow[]> {
+  // Correlated scalar subquery prevents duplicating order rows when a ticker
+  // has multiple fairminter incarnations in `launches` (migration 0016).
   return q<OrderRow>(
     db,
     `SELECT o.tx_hash, o.tx_index, o.block_index, o.source, o.asset, o.side,
             o.token_quantity, o.xcp_quantity, o.token_remaining, o.xcp_remaining,
             o.status, o.expire_index,
-            COALESCE(l.divisible, 1) AS divisible
+            COALESCE(
+              (SELECT l.divisible FROM launches l
+                WHERE l.asset = o.asset
+                ORDER BY (l.conforming = 1) DESC, l.tx_index DESC
+                LIMIT 1),
+              1
+            ) AS divisible
        FROM orders o
-       LEFT JOIN launches l ON l.asset = o.asset
       ${live ? "WHERE o.status = 'open'" : ""}
       ORDER BY o.block_index DESC, o.tx_index DESC
       LIMIT ?1 OFFSET ?2`,

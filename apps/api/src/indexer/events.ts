@@ -7,7 +7,11 @@ import {
 } from "@launchpad/xcp69/candles";
 import { mergePairTrades, type PairTrade } from "@launchpad/xcp69/trades";
 import { q } from "#api/db";
-import { CounterpartyReadDeferred } from "#api/integrations/cooldown";
+import {
+  COUNTERPARTY_READ_LIMIT,
+  CounterpartyReadDeferred,
+  mapWithConcurrency,
+} from "#api/integrations/cooldown";
 import {
   fetchNewestOrderMatchBlock,
   fetchOrderMatches,
@@ -349,21 +353,20 @@ export async function syncAssetEvents(
   // that fails reads as "no news" — the next tick simply asks again, and a
   // pool move still forces the pass regardless.
   const bookChanged = new Set<string>();
-  await Promise.all(
-    targets
-      .filter((t) => !poolNeedsSync(t) && cursors.has(cursorKey(t.asset)))
-      .map(async (t) => {
-        try {
-          const newest = await fetchNewestOrderMatchBlock(t.asset, true);
-          if (newest !== null && newest > cursors.get(cursorKey(t.asset))!) {
-            bookChanged.add(t.asset);
-          }
-        } catch (error) {
-          if (error instanceof CounterpartyReadDeferred) progress.deferred++;
-          else progress.failed++;
-        }
-      }),
+  const quietTargets = targets.filter(
+    (t) => !poolNeedsSync(t) && cursors.has(cursorKey(t.asset)),
   );
+  await mapWithConcurrency(quietTargets, COUNTERPARTY_READ_LIMIT, async (t) => {
+    try {
+      const newest = await fetchNewestOrderMatchBlock(t.asset, true);
+      if (newest !== null && newest > cursors.get(cursorKey(t.asset))!) {
+        bookChanged.add(t.asset);
+      }
+    } catch (error) {
+      if (error instanceof CounterpartyReadDeferred) progress.deferred++;
+      else progress.failed++;
+    }
+  });
 
   let inserted = 0;
   let firstRunsCompleted = 0;
@@ -395,10 +398,10 @@ export async function syncAssetEvents(
     // venue that didn't answer — that strands the silent venue's fills behind
     // a watermark nothing will ever look under. Skipping writes nothing, so
     // the next tick retries the whole window from the same place.
-    let poolMatches: CpMatch[];
-    let orderMatches: CpMatch[];
+    let rawPoolMatches: CpMatch[];
+    let rawOrderMatches: CpMatch[];
     try {
-      [poolMatches, orderMatches] = await Promise.all([
+      [rawPoolMatches, rawOrderMatches] = await Promise.all([
         fetchPoolMatches(target.asset, sinceBlock),
         fetchOrderMatches(target.asset, sinceBlock),
       ]);
@@ -407,6 +410,16 @@ export async function syncAssetEvents(
       else progress.failed++;
       continue;
     }
+
+    // Fence match ingestion at this pass's verified `height`. If block H+1
+    // mined mid-tick, committing H+1 trades/candles before `indexed_blocks`
+    // records H+1 would bypass reorg detection and permanently poison
+    // `price_candles.last_block` via foldCandles' `fill.block <= prior.lastBlock`.
+    const poolMatches = rawPoolMatches.filter((m) => m.block_index <= height);
+    const orderMatches = rawOrderMatches.filter((m) => m.block_index <= height);
+    const hadFutureMatches =
+      poolMatches.length < rawPoolMatches.length ||
+      orderMatches.length < rawOrderMatches.length;
 
     const enrichmentErrors: unknown[] = [];
     const mergedTrades = await mergePairTrades(
@@ -535,8 +548,13 @@ export async function syncAssetEvents(
     // Launch reserves are stored before this function runs. Comparing against
     // that table loses the retry signal after a feed fails: the next tick sees
     // an unchanged pool and skips its unindexed trades forever. Acknowledge
-    // the reserve here only after the complete pass has succeeded.
-    if (target.poolRevision !== null && revisions.get(poolRevisionKey(target.asset)) !== target.poolRevision) {
+    // the reserve here only after the complete pass has succeeded (and not when
+    // H+1 matches were deferred to the next tick).
+    if (
+      !hadFutureMatches &&
+      target.poolRevision !== null &&
+      revisions.get(poolRevisionKey(target.asset)) !== target.poolRevision
+    ) {
       await db.prepare(`INSERT INTO chain_state (key, value) VALUES (?1, ?2)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value
         WHERE chain_state.value IS NOT excluded.value`)

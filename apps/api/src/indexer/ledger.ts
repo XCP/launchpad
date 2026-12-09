@@ -200,17 +200,36 @@ export async function rollbackIndexTo(db: D1Database, block: number): Promise<Ro
   );
   const assets = cursors.map((row) => row.key.slice(CURSOR_PREFIX.length));
 
-  // Deliberately absent: `announced`, `announcement_work`, and the reward
-  // tables. A Telegram post that went out and a reward batch that was frozen
-  // or sent are records of things that happened off the chain; a re-parse
-  // cannot unsay the post or unsend the payment, so their records stay. Reward
-  // batches only ever take mints six blocks deep (scripts/reward-batch.mjs).
-  const statements: D1PreparedStatement[] = [
+  // Deliberately absent: `announced` and the reward tables. A Telegram post
+  // that went out and a reward batch that was frozen or sent are records of
+  // things that happened off the chain; a re-parse cannot unsay the post or
+  // unsend the payment, so their records stay. Reward batches only ever take
+  // mints six blocks deep (scripts/reward-batch.mjs).
+  //
+  // `announcement_work`, by contrast, is the UNSENT pending outbox populated
+  // by insert triggers. Pruning outbox keys whose source rows are deleted
+  // below prevents orphaned keys from accumulating forever (buildBacklog's
+  // INNER JOINs skip missing source rows so retireAlreadySaid never sees them).
+  const rolledBackLaunchWhere = `announce_block > ?1
+    OR (announce_block IS NULL AND (start_block > ?1 OR (start_block = 0 AND seen_at_block > ?1)))`;
+
+  const statements: D1PreparedStatement[] = [];
+  const push = (stmt: D1PreparedStatement) => statements.push(stmt) - 1;
+
+  push(
     db.prepare(
       `UPDATE launches SET earned_quantity = NULL
         WHERE tx_hash IN (SELECT DISTINCT launch_tx FROM launch_mints WHERE block_index > ?1)`,
     ).bind(block),
-    db.prepare(`DELETE FROM launch_mints WHERE block_index > ?1`).bind(block),
+  );
+  push(
+    db.prepare(
+      `DELETE FROM announcement_work
+        WHERE key IN (SELECT 'mint:' || tx_hash FROM launch_mints WHERE block_index > ?1)`,
+    ).bind(block),
+  );
+  const MINTS = push(db.prepare(`DELETE FROM launch_mints WHERE block_index > ?1`).bind(block));
+  push(
     db.prepare(
       `UPDATE launches
           SET last_mint_block = (SELECT MAX(m.block_index) FROM launch_mints m WHERE m.launch_tx = launches.tx_hash),
@@ -224,8 +243,25 @@ export async function rollbackIndexTo(db: D1Database, block: number): Promise<Ro
                                                              WHERE n.launch_tx = launches.tx_hash))
         WHERE last_mint_block > ?1`,
     ).bind(block),
-    db.prepare(`DELETE FROM launches WHERE announce_block > ?1`).bind(block),
-    // Before the events go: which buyers to reconsider is read from them.
+  );
+  push(
+    db.prepare(
+      `DELETE FROM announcement_work
+        WHERE key IN (
+          SELECT 'launch:' || tx_hash FROM launches WHERE ${rolledBackLaunchWhere}
+          UNION ALL
+          SELECT 'open:' || tx_hash FROM launches WHERE ${rolledBackLaunchWhere}
+          UNION ALL
+          SELECT 'closed:' || tx_hash FROM launches WHERE ${rolledBackLaunchWhere}
+        )`,
+    ).bind(block),
+  );
+  const LAUNCHES = push(
+    db.prepare(`DELETE FROM launches WHERE ${rolledBackLaunchWhere}`).bind(block),
+  );
+  // Before the events go: which buyers to reconsider and which unsent trade
+  // outbox keys lose all backing rows are read from them.
+  const BUYERS = push(
     db.prepare(
       `DELETE FROM behavior_buyers
         WHERE address IN (SELECT address FROM asset_events WHERE block_index > ?1 AND kind = 'buy')
@@ -233,9 +269,30 @@ export async function rollbackIndexTo(db: D1Database, block: number): Promise<Ro
                            WHERE e.address = behavior_buyers.address
                              AND e.kind = 'buy' AND e.block_index <= ?1)`,
     ).bind(block),
-    db.prepare(`DELETE FROM asset_events WHERE block_index > ?1`).bind(block),
-    // Same sum as reconcileBurnedSupply, without the burns about to go, and
-    // only for the launches they touched.
+  );
+  push(
+    db.prepare(
+      `DELETE FROM announcement_work
+        WHERE key IN (
+          SELECT DISTINCT 'trade-tx:' || e.tx_hash || ':' || e.asset
+            FROM asset_events e
+           WHERE e.block_index > ?1
+             AND e.primary_actor = 1
+             AND e.tx_hash IS NOT NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM asset_events keep
+                WHERE keep.tx_hash = e.tx_hash
+                  AND keep.asset = e.asset
+                  AND keep.primary_actor = 1
+                  AND keep.block_index <= ?1
+             )
+        )`,
+    ).bind(block),
+  );
+  push(db.prepare(`DELETE FROM asset_events WHERE block_index > ?1`).bind(block));
+  // Same sum as reconcileBurnedSupply, without the burns about to go, and
+  // only for the launches they touched.
+  push(
     db.prepare(
       `UPDATE launches
           SET burned_quantity = CAST(COALESCE((
@@ -247,25 +304,25 @@ export async function rollbackIndexTo(db: D1Database, block: number): Promise<Ro
           ), 0) AS TEXT)
         WHERE asset IN (SELECT asset FROM token_burns WHERE block_index > ?1)`,
     ).bind(block),
-    db.prepare(`DELETE FROM token_burns WHERE block_index > ?1`).bind(block),
-    // The count is kept by an insert trigger, so a delete has to restate it.
+  );
+  const BURNS = push(db.prepare(`DELETE FROM token_burns WHERE block_index > ?1`).bind(block));
+  // The count is kept by an insert trigger, so a delete has to restate it.
+  push(
     db.prepare(
       `UPDATE burn_totals SET burns = (SELECT COUNT(*) FROM token_burns)
         WHERE id = 1 AND burns IS NOT (SELECT COUNT(*) FROM token_burns)`,
     ),
+  );
+  push(
     db.prepare(
       `INSERT INTO chain_state (key, value) VALUES (?1, ?2)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value
        WHERE CAST(excluded.value AS INTEGER) < CAST(chain_state.value AS INTEGER)`,
     ).bind(BURN_RESCAN_KEY, String(block + 1)),
-    db.prepare(`INSERT OR IGNORE INTO chain_state (key, value) VALUES (?1, '1')`).bind(COMMUNITY_ROLLUP_STALE_KEY),
-    db.prepare(`INSERT OR IGNORE INTO chain_state (key, value) VALUES (?1, '1')`).bind(ROLLUPS_STALE_KEY),
-    db.prepare(`DELETE FROM indexed_blocks WHERE block_index > ?1`).bind(block),
-  ];
-  const MINTS = 1;
-  const LAUNCHES = 3;
-  const BUYERS = 4;
-  const BURNS = 7;
+  );
+  push(db.prepare(`INSERT OR IGNORE INTO chain_state (key, value) VALUES (?1, '1')`).bind(COMMUNITY_ROLLUP_STALE_KEY));
+  push(db.prepare(`INSERT OR IGNORE INTO chain_state (key, value) VALUES (?1, '1')`).bind(ROLLUPS_STALE_KEY));
+  push(db.prepare(`DELETE FROM indexed_blocks WHERE block_index > ?1`).bind(block));
   for (let i = 0; i < assets.length; i += SQL_VAR_LIMIT) {
     const chunk = assets.slice(i, i + SQL_VAR_LIMIT);
     const places = chunk.map((_, idx) => `?${idx + 1}`).join(",");

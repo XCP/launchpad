@@ -29,7 +29,7 @@ import {
   rewardAccountsAreStale,
 } from "#api/indexer/reward-rollup";
 import { fetchTxFee } from "#api/integrations/mempool";
-import { recordBlockHeight } from "#api/indexer/height";
+import { recordBlockHeight, storedBlockHeight } from "#api/indexer/height";
 import {
   isXcp69,
   launchPhase,
@@ -183,8 +183,20 @@ export async function syncLaunches(
       if (!await checkLedgerSafely(db)) return { ...pausedResult(), ledger_check_failed: true };
     }
   }
-  await verifyLedgerTip(db,height);
-  await db.prepare("INSERT INTO chain_state(key,value) VALUES('pending_index_height',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(height)).run();
+  await verifyLedgerTip(db, height);
+  // Record the last completed height (clamped to `height`), not the new tip
+  // being indexed: if this pass crashes while advancing e.g. 998 -> 1000, the
+  // next tick runs `rollbackIndexTo(db, 998)` (`WHERE block_index > 998`) and
+  // actually clears partial writes from blocks 999-1000. On a quiet tick at an
+  // unchanged tip (`priorHeight === height`), the marker remains `height`.
+  const priorHeight = await storedBlockHeight(db);
+  const pendingAnchor = Math.min(priorHeight ?? 0, height);
+  await db
+    .prepare(
+      "INSERT INTO chain_state(key,value) VALUES('pending_index_height',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    )
+    .bind(String(pendingAnchor))
+    .run();
   const all = await fetchAllFairminters();
   const reindexed = ledger.rolled_back_to !== null;
   const recoveryPools = reindexed ? await fetchRecoveryPools() : null;
@@ -320,10 +332,11 @@ export async function syncLaunches(
 
     let mints = stored?.mints ?? 0;
     let minters = stored?.minters ?? 0;
+    let deferredFutureMints = false;
     if ((fm.status === "open" || fm.status === "closed") && (!stored || earnedChanged)) {
-      let fairmints: Awaited<ReturnType<typeof fetchFairmints>>;
+      let rawFairmints: Awaited<ReturnType<typeof fetchFairmints>>;
       try {
-        fairmints = await fetchFairmints(fm.tx_hash);
+        rawFairmints = await fetchFairmints(fm.tx_hash);
       } catch (error) {
         if (error instanceof CounterpartyReadDeferred) mintFeedsDeferred++;
         else mintFeedsFailed++;
@@ -333,6 +346,13 @@ export async function syncLaunches(
         newGraduations.delete(fm.tx_hash);
         continue;
       }
+      // Fence mint ingestion at this pass's verified `height`. If block H+1
+      // mined mid-tick, accepting H+1 rows before `indexed_blocks` records H+1
+      // would bypass reorg detection if H+1 is subsequently orphaned. Defer
+      // any H+1 mints to the next tick and keep `earned_quantity` below the
+      // H+1 total so the next pass still sees `earnedChanged === true`.
+      const fairmints = rawFairmints.filter((m) => m.block_index <= height);
+      deferredFutureMints = fairmints.length < rawFairmints.length;
       mints = fairmints.length;
       minters = new Set(fairmints.map((m) => m.source)).size;
       if (fairmints.length > 0) {
@@ -474,8 +494,16 @@ export async function syncLaunches(
       }
     }
 
-    const earnedQuantity = fm.earned_quantity === null ? null : String(fm.earned_quantity);
-    const paidQuantity = fm.paid_quantity === null ? null : String(fm.paid_quantity);
+    const earnedQuantity = deferredFutureMints
+      ? (stored?.earned_quantity ?? null)
+      : fm.earned_quantity === null
+        ? null
+        : String(fm.earned_quantity);
+    const paidQuantity = deferredFutureMints
+      ? (stored?.paid_quantity ?? null)
+      : fm.paid_quantity === null
+        ? null
+        : String(fm.paid_quantity);
     const pendingConforming = pendingVerdict === null ? null : pendingVerdict ? 1 : 0;
     const needsUpsert =
       !stored ||
