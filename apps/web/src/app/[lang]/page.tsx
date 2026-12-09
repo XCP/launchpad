@@ -241,30 +241,32 @@ export default async function HomePage() {
   }
 
   return (
-    <>
-      <div className="space-y-10">
-        {/* Search fetches its own index when it first opens — it has to see
-            every conforming launch, and this page only holds three pages. */}
-        <HomeToolbar
-          height={blockHeight}
-          btcUsd={btcUsd}
-          xcpUsd={xcpUsd}
-          btcChange30d={btcChange30d}
-          xcpChange30d={xcpChange30d}
-        />
+    <div className="space-y-10">
+      {/* Search fetches its own index when it first opens — it has to see
+          every conforming launch, and this page only holds three pages. */}
+      <HomeToolbar
+        height={blockHeight}
+        btcUsd={btcUsd}
+        xcpUsd={xcpUsd}
+        btcChange30d={btcChange30d}
+        xcpChange30d={xcpChange30d}
+      />
 
-        {count === 0 && <FirstLaunchHero />}
+      <div className="chat-home-layout">
+        <div className="min-w-0 space-y-10">
+          {count === 0 && <FirstLaunchHero />}
 
-        <LaunchSections
-          initial={initial}
-          paged={paged}
-          height={blockHeight}
-          xcpUsd={xcpUsd}
-          xcpUsdDayAgo={xcpUsdDayAgo}
-        />
+          <LaunchSections
+            initial={initial}
+            paged={paged}
+            height={blockHeight}
+            xcpUsd={xcpUsd}
+            xcpUsdDayAgo={xcpUsdDayAgo}
+          />
+        </div>
+        <HomeChatBar />
       </div>
-      <HomeChatBar />
-    </>
+    </div>
   );
 }
 

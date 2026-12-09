@@ -11,14 +11,17 @@ const PREVIEW_URL = "https://api.xcp.fun/v2/chat/preview";
 const PREVIEW_POLL_MS = 30_000;
 
 /**
- * Homepage chat launcher & fixed bottom-center overlay dock.
+ * Homepage chat launcher & sticky right sidebar.
  *
- * When closed (default): renders the familiar bottom-right `💬 Chat` pill
- * matching a collapsed token-page chat (0 WebSockets open; reads the live count
- * from edge-cached GET /v2/chat/preview).
+ * - Mobile (`!desktop`): renders the identical `<ChatPanel />` bottom-right
+ *   pill + `.chat-sheet` bottom sheet used on launch pages.
+ * - Desktop (`desktop`): starts collapsed behind the bottom-right `💬 Chat`
+ *   pill (0 WebSockets open; reads the live count from edge-cached
+ *   GET /v2/chat/preview). Clicking opens the same sticky 288px `.chat-sidebar`
+ *   used on launch pages, shifting the homepage card grid from 4 columns to
+ *   3 columns (keeping cards nearly identical in visual size, and dividing 12
+ *   cards per page evenly with zero orphan row).
  *
- * When opened: docks the wide inline chat panel as a fixed bottom-center
- * overlay so visitors can chat while continuing to browse launches behind it.
  * State (`homeOpen`) is independent of the token-page sidebar collapse state.
  */
 export function HomeChatBar() {
@@ -58,15 +61,6 @@ export function HomeChatBar() {
     };
   }, [desktop, homeOpen]);
 
-  useEffect(() => {
-    if (!desktop || !homeOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setHomeOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [desktop, homeOpen, setHomeOpen]);
-
   if (!desktop) {
     return (
       <div data-home-chat>
@@ -75,9 +69,9 @@ export function HomeChatBar() {
     );
   }
 
-  return (
-    <div data-home-chat>
-      {!homeOpen ? (
+  if (!homeOpen) {
+    return (
+      <div data-home-chat>
         <button
           type="button"
           onClick={() => setHomeOpen(true)}
@@ -97,30 +91,27 @@ export function HomeChatBar() {
             )}
           </span>
         </button>
-      ) : (
-        <section
-          data-home-chat-dock
-          aria-labelledby={titleId}
-          className="chat-home-dock modal-pop fixed inset-x-3 z-50 mx-auto max-w-4xl rounded-2xl shadow-2xl sm:inset-x-6"
-        >
-          <ChatContent
-            {...chat}
-            variant="inline"
-            titleId={titleId}
-            close={
-              <button
-                type="button"
-                aria-label={t("Collapse chat")}
-                title={t("Collapse chat")}
-                onClick={() => setHomeOpen(false)}
-                className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}
-              >
-                ×
-              </button>
-            }
-          />
-        </section>
-      )}
-    </div>
+      </div>
+    );
+  }
+
+  return (
+    <aside data-home-chat className="chat-sidebar min-w-0 self-start" aria-labelledby={titleId}>
+      <ChatContent
+        {...chat}
+        titleId={titleId}
+        close={
+          <button
+            type="button"
+            aria-label={t("Collapse chat")}
+            title={t("Collapse chat")}
+            onClick={() => setHomeOpen(false)}
+            className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}
+          >
+            ×
+          </button>
+        }
+      />
+    </aside>
   );
 }
