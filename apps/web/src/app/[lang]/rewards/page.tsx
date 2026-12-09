@@ -10,7 +10,7 @@ import {
   fetchMinterEarnings,
   fetchRewardBatches,
 } from "@/lib/api/launchpad-api";
-import { fetchBtcUsd, fetchXcpUsd } from "@/lib/api/price";
+import { fetchMarketPrices } from "@/lib/api/price";
 import { RewardsContent } from "@/app/[lang]/rewards/_components/rewards-content";
 
 const PAGE_METADATA: Metadata = {
@@ -41,7 +41,7 @@ export const revalidate = 60;
 
 export default async function RewardsPage() {
   const height = await fetchBlockHeight().catch(() => 0);
-  const [stats, earners, graduates, mintsPool, xcpUsd, btcUsd, rewardBatches] = await Promise.all([
+  const [stats, earners, graduates, mintsPool, prices, rewardBatches] = await Promise.all([
     fetchLaunchStats(height).catch(() => null),
     fetchMinterEarnings(25).catch(() => []),
     fetchLaunchPage("graduated", "graduated", 3, 0).catch(() => null),
@@ -49,10 +49,9 @@ export default async function RewardsPage() {
     // The constant in lib/rewards is the seeded ratio, kept as the fallback
     // so an API hiccup never renders a reward worth zero.
     fetchPool("MINTS").catch(() => null),
-    fetchXcpUsd().catch(() => null),
-    fetchBtcUsd().catch(() => null),
+    fetchMarketPrices().catch(() => null),
     fetchRewardBatches().catch(() => []),
   ]);
 
-  return <RewardsContent stats={stats} earners={earners} graduates={graduates} mintsPool={mintsPool} xcpUsd={xcpUsd} btcUsd={btcUsd} rewardBatches={rewardBatches} />;
+  return <RewardsContent stats={stats} earners={earners} graduates={graduates} mintsPool={mintsPool} xcpUsd={prices?.xcp ?? null} btcUsd={prices?.btc ?? null} rewardBatches={rewardBatches} />;
 }

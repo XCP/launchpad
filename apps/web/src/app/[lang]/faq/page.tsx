@@ -50,6 +50,8 @@ const PARAMS: [string, string][] = [
   [msg("Asset"), msg("named assets only, divisible")],
 ];
 
+export const revalidate = 600;
+
 export default async function StandardPage() {
   const t = await getT();
   const xcpUsd = await fetchXcpUsd();

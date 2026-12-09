@@ -69,8 +69,8 @@ const fairminter = {
   divisible: true, lp_asset: "A69000000000000069", status: "pending", earned_quantity: null, paid_quantity: null,
 };
 
-function setup({ mode = "ok", xcp = 2, btc = 80000, dispenser = false, indexed = false, asset = "TESTCOIN", status = "pending", enhanced = false } = {}) {
-  const current = { tickerReads: 0, bindingReads: 0, indexedLaunchReads: 0, protocolFairminterReads: 0, protocolCreationReads: 0, protocolPoolReads: 0, protocolMintsReads: 0, enhancedReads: 0, unexpected: [], cancelled: 0 };
+function setup({ mode = "ok", xcp = 2, btc = 80000, dispenser = false, indexed = false, asset = "TESTCOIN", status = "pending", enhanced = false, pricesEndpoint = false } = {}) {
+  const current = { tickerReads: 0, pricesReads: 0, bindingReads: 0, indexedLaunchReads: 0, protocolFairminterReads: 0, protocolCreationReads: 0, protocolPoolReads: 0, protocolMintsReads: 0, enhancedReads: 0, unexpected: [], cancelled: 0 };
   const height = status === "closed" ? 901001 : 899970;
   const indexedRow = {
     ...fairminter, asset, status,
@@ -123,6 +123,19 @@ function setup({ mode = "ok", xcp = 2, btc = 80000, dispenser = false, indexed =
     if (url.pathname.startsWith("/node/v2/")) {
       const response = protocol(url);
       if (response) return response;
+    }
+    if (url.pathname === "/v2/prices") {
+      current.pricesReads++;
+      if (!pricesEndpoint) return new Response(null, { status: 404 });
+      return Response.json({
+        result: {
+          btc,
+          xcp: dispenser ? 0.8 : xcp,
+          btc_usd_30d_ago: 40000,
+          xcp_usd_30d_ago: 1,
+          xcp_usd_day_ago: 1.5,
+        },
+      });
     }
     current.bindingReads++;
     if (url.pathname === "/v2/launches") return Response.json({ result: [], total: 0 });
@@ -224,6 +237,17 @@ try {
     assert.match(flight, /"data-conforming":true/);
     assert.match(flight, /A launch description/);
   });
+  for (const [name, module] of [["asset", assetPage], ["home", homePage]]) {
+    await test(`${name} uses consolidated /v2/prices via service binding with zero external ticker reads`, async () => {
+      const current = setup({ pricesEndpoint: true, dispenser: true });
+      const flight = await render(module);
+      assert.equal(current.pricesReads, 1);
+      assert.equal(current.tickerReads, 0);
+      assert.deepEqual(current.unexpected, []);
+      assert.match(flight, /"data-xcp":0\.8/);
+      assert.match(flight, /"data-btc":80000/);
+    });
+  }
   for (const [name, module, expectedReads] of [["asset", assetPage, expectedAssetReads], ["home", homePage, expectedHomeReads]]) {
     await test(`${name} renders identical prices from one ticker read`, async () => {
       const current = setup();

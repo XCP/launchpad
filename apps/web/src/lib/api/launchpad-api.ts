@@ -128,7 +128,16 @@ async function launchpadApiFetch(path: string, init: NextFetchInit = {}): Promis
       const { env, cf } = await getCloudflareContext({ async: true });
       const binding = (env as typeof env & { LAUNCHPAD_API?: WorkerBinding }).LAUNCHPAD_API;
 
-      if (cf && binding) return drained(await binding.fetch(new Request(url, init)));
+      // Service bindings bypass Next's patched global fetch, so `init.next` is
+      // ignored here (freshness in production Workers is governed by each
+      // page's `export const revalidate` plus `launchpad-api`'s edge cache).
+      // Strip `next` before constructing Request; `init.next` stays active on
+      // the global `fetch(url, init)` path used by `next build` and `next dev`.
+      if (cf && binding) {
+        const bindingInit: RequestInit = { ...init };
+        delete (bindingInit as NextFetchInit).next;
+        return drained(await binding.fetch(new Request(url, bindingInit)));
+      }
     } catch {
       // Next development and static generation use the configured public URL.
     }
@@ -1948,4 +1957,52 @@ export async function fetchMintingXcpPaid(address: string): Promise<bigint> {
     offset = data.next_offset ?? null;
   }
   return total;
+}
+
+export interface IndexedMarketPrices {
+  btc: number | null;
+  xcp: number | null;
+  btcUsd30dAgo: number | null;
+  xcpUsd30dAgo: number | null;
+  xcpUsdDayAgo: number | null;
+}
+
+/**
+ * Consolidated BTC/USD + dispenser-adjusted XCP/USD mark from `launchpad-api`
+ * (`GET /v2/prices`, 60s edge-cached). Replaces the 3-way fan-out (500 KB
+ * explorer ticker + XCP dispensers + mempool dispenses) on both SSR renders
+ * and browser tabs. Returns null on any error so callers can fall back cleanly.
+ */
+export async function fetchIndexedMarketPrices(): Promise<IndexedMarketPrices | null> {
+  try {
+    const res = await launchpadApiFetch("/v2/prices", {
+      signal: AbortSignal.timeout(4_000),
+      next: { revalidate: 60 },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      result?: {
+        btc?: unknown;
+        xcp?: unknown;
+        btc_usd_30d_ago?: unknown;
+        xcp_usd_30d_ago?: unknown;
+        xcp_usd_day_ago?: unknown;
+      };
+    };
+    if (!data.result || typeof data.result !== "object") return null;
+    const num = (v: unknown) =>
+      typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+    const btc = num(data.result.btc);
+    const xcp = num(data.result.xcp);
+    if (btc === null && xcp === null) return null;
+    return {
+      btc,
+      xcp,
+      btcUsd30dAgo: num(data.result.btc_usd_30d_ago),
+      xcpUsd30dAgo: num(data.result.xcp_usd_30d_ago),
+      xcpUsdDayAgo: num(data.result.xcp_usd_day_ago),
+    };
+  } catch {
+    return null;
+  }
 }

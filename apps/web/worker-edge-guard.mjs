@@ -63,10 +63,37 @@ export function shortCircuitEdgeRequest(request) {
   return null;
 }
 
+const BTC_HISTORY_ALLOWED_DAYS = new Set([1, 7, 30, 365]);
+
+/**
+ * Canonical URL for read-only `/api/*` JSON routes whose responses carry
+ * `s-maxage`. Because Workers execute ahead of Cloudflare's zone cache,
+ * `s-maxage` alone is inert without an explicit `caches.default` layer, and
+ * uncanonicalized query strings would let scanners bypass the cache.
+ */
+function canonicalCachedApiUrl(url) {
+  const pathname = url.pathname.toLowerCase().replace(/\/+$/, "");
+  if (pathname === "/api/price") return `${url.origin}/api/price`;
+  if (pathname === "/api/xcp-dispensers") return `${url.origin}/api/xcp-dispensers`;
+  if (pathname === "/api/btc-history") {
+    const requested = Number(url.searchParams.get("days") ?? 30);
+    const days = BTC_HISTORY_ALLOWED_DAYS.has(requested) ? requested : 30;
+    return `${url.origin}/api/btc-history?days=${days}`;
+  }
+  if (pathname === "/api/xcp-history") {
+    const days = Math.min(
+      400,
+      Math.max(1, Math.trunc(Number(url.searchParams.get("days") ?? 60)) || 60),
+    );
+    return `${url.origin}/api/xcp-history?days=${days}`;
+  }
+  return null;
+}
+
 /**
  * Wrap the OpenNext Worker handler with the edge probe short-circuit and
- * canonical caching for `/api/price` (which ignores query strings, so
- * query-fuzzing scanners otherwise bypass the edge cache and stampede R2).
+ * canonical `caches.default` caching for read-only JSON `/api/*` endpoints
+ * (`/api/price`, `/api/btc-history`, `/api/xcp-history`, `/api/xcp-dispensers`).
  */
 export function wrapWorkerHandler(handler) {
   return {
@@ -83,9 +110,8 @@ export function wrapWorkerHandler(handler) {
         } catch {
           url = null;
         }
-        const pathname = url?.pathname.toLowerCase();
-        if (url && (pathname === "/api/price" || pathname === "/api/price/")) {
-          const canonicalUrl = `${url.origin}/api/price`;
+        const canonicalUrl = url ? canonicalCachedApiUrl(url) : null;
+        if (canonicalUrl) {
           const cache = typeof caches !== "undefined" ? caches.default : null;
           const cacheKey = new Request(canonicalUrl, { method: "GET" });
           if (cache) {
@@ -105,7 +131,7 @@ export function wrapWorkerHandler(handler) {
               : new Request(canonicalUrl, { method: "GET", headers: request.headers });
           const response = await handler.fetch(upstreamRequest, env, ctx);
           const cc = (response.headers.get("cache-control") ?? "").toLowerCase();
-          if (cache && response.ok && !cc.includes("no-store")) {
+          if (cache && response.ok && !cc.includes("no-store") && /(?:s-maxage|max-age)=[1-9]/.test(cc)) {
             ctx.waitUntil(cache.put(cacheKey, response.clone()).catch(() => undefined));
           }
           if (method === "HEAD") {

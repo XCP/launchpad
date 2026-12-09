@@ -2,6 +2,7 @@ import {
   fetchPendingXcpDispenses,
   fetchXcpDispensers,
 } from "@/lib/api/counterparty";
+import { fetchIndexedMarketPrices } from "@/lib/api/launchpad-api";
 import { XCP_API_BASE } from "@/lib/constants";
 import { bestAskUsd } from "@launchpad/xcp69/dispenser-price";
 import { discard } from "@/lib/net";
@@ -89,20 +90,19 @@ async function fetchTicker(): Promise<Ticker> {
   }
 }
 
-/** BTC/USD from the explorer feed. Bitcoin has a real market price and this
- *  is it — nothing about the XCP mark below applies to the BTC leg. */
+/** BTC/USD from the consolidated market snapshot (or explorer fallback). */
 export async function fetchBtcUsd(): Promise<number | null> {
-  return (await fetchTicker()).btc;
+  return (await fetchMarketPrices()).btc;
 }
 
 /** BTC/USD daily close from 30 days before the current ticker day. */
 export async function fetchBtcUsd30dAgo(): Promise<number | null> {
-  return (await fetchTicker()).btcUsd30dAgo;
+  return (await fetchMarketPrices()).btcUsd30dAgo;
 }
 
 /** XCP/USD daily close from 30 days before the current ticker day. */
 export async function fetchXcpUsd30dAgo(): Promise<number | null> {
-  return (await fetchTicker()).xcpUsd30dAgo;
+  return (await fetchMarketPrices()).xcpUsd30dAgo;
 }
 
 /** XCP/USD daily close from the day before the current ticker day: the
@@ -111,7 +111,7 @@ export async function fetchXcpUsd30dAgo(): Promise<number | null> {
  *  this as a switch off an XCP-denominated default rather than as the only
  *  reading. */
 export async function fetchXcpUsdDayAgo(): Promise<number | null> {
-  return (await fetchTicker()).xcpUsdDayAgo;
+  return (await fetchMarketPrices()).xcpUsdDayAgo;
 }
 
 /**
@@ -134,7 +134,7 @@ export async function fetchXcpUsdHistory(): Promise<DailyXcpUsd[]> {
   try {
     const res = await fetch(`${XCP_API_BASE}/price`, {
       signal: AbortSignal.timeout(6_000),
-      next: { revalidate: 900 },
+      next: { revalidate: 600 },
     });
     if (!res.ok) {
       await discard(res);
@@ -177,9 +177,13 @@ export async function fetchXcpUsd(): Promise<number | null> {
 }
 
 /** One aggregate read supplies both toolbar prices and their reference dates.
- * Client callers share this snapshot instead of fetching the ticker again
- * for each price/change displayed beside it. */
+ * Prefers `launchpad-api`'s edge-cached `GET /v2/prices` (60s TTL, ~120 B) so
+ * SSR renders and browser tabs do not fan out 3 external calls (including the
+ * 500 KB explorer payload). Falls back to the 3-way derivation when the API
+ * endpoint is unavailable. */
 export async function fetchMarketPrices(): Promise<Ticker> {
+  const indexed = await fetchIndexedMarketPrices();
+  if (indexed) return indexed;
   const [ticker, dispensers, pending] = await Promise.all([
     fetchTicker(),
     fetchXcpDispensers().catch(() => []),

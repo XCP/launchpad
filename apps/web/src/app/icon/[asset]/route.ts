@@ -1,5 +1,6 @@
 import {
   METADATA_ORIGIN,
+  forgetMetadataArtLocation,
   getMetadataEdgeCache,
   getMetadataRuntime,
   metadataImageSourceUrl,
@@ -49,27 +50,44 @@ export async function GET(
   // than a placeholder that looks like one.
   if (!stored) return new Response("Not found", { status: 404 });
 
-  const source = stored.etag
-    ? metadataImageSourceUrl(normalizedAsset, stored.etag)
+  const fetchIcon = async (sourceUrl: string): Promise<Response> => {
+    const init = {
+      cf: {
+        image: { format: "auto", fit: "cover", width: 48, height: 48 },
+        cacheEverything: true,
+      },
+      signal: AbortSignal.timeout(6_000),
+    } as RequestInit;
+    let response = await fetch(sourceUrl, init).catch(() => new Response(null, { status: 504 }));
+    if (!response.ok || !(response.headers.get("content-type") ?? "").startsWith("image/")) {
+      // The reassignment below drops the only reference to the first response,
+      // which is not the same as closing it.
+      await discard(response);
+      response = await fetch(sourceUrl, { signal: AbortSignal.timeout(6_000) })
+        .catch(() => new Response(null, { status: 504 }));
+    }
+    return response;
+  };
+
+  let active = stored;
+  const source = active.etag
+    ? metadataImageSourceUrl(normalizedAsset, active.etag)
     : `${METADATA_ORIGIN}/i/${encodeURIComponent(normalizedAsset)}`;
-  // Deadlines on both: this is a server-side proxy, so a stalled upstream
-  // holds the Worker invocation open, and the untransformed retry below is
-  // unreachable if the first request never settles -- which is exactly the
-  // case the retry exists for.
-  const init = {
-    cf: {
-      image: { format: "auto", fit: "cover", width: 48, height: 48 },
-      cacheEverything: true,
-    },
-    signal: AbortSignal.timeout(6_000),
-  } as RequestInit;
-  let res = await fetch(source, init).catch(() => new Response(null, { status: 504 }));
-  if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) {
-    // The reassignment below drops the only reference to the first response,
-    // which is not the same as closing it.
+  let res = await fetchIcon(source);
+
+  // If a cross-colo `_art-location` entry remembered a superseded etag,
+  // `/image-source/<asset>/<old-etag>` returns 404. Evict the stale location
+  // and re-resolve once from R2 before returning 404 (matching /i/[asset]).
+  if (!res.ok && res.status === 404 && active.etag) {
     await discard(res);
-    res = await fetch(source, { signal: AbortSignal.timeout(6_000) })
-      .catch(() => new Response(null, { status: 504 }));
+    forgetMetadataArtLocation(cache, ctx, normalizedAsset);
+    const refreshed = await resolveMetadataArtLocation(bucket, null, ctx, normalizedAsset);
+    if (!refreshed) return new Response("Not found", { status: 404 });
+    active = refreshed;
+    const refreshedSource = active.etag
+      ? metadataImageSourceUrl(normalizedAsset, active.etag)
+      : `${METADATA_ORIGIN}/i/${encodeURIComponent(normalizedAsset)}`;
+    res = await fetchIcon(refreshedSource);
   }
   if (!res.ok) {
     await discard(res);
@@ -80,7 +98,7 @@ export async function GET(
       "content-type": res.headers.get("content-type") ?? "image/png",
       // A mirror is a copy of a file its owner can change; an original is
       // ours and replaced only through the editor. Same split as /i.
-      "cache-control": stored.kind === "original" ? "public, max-age=3600" : "public, max-age=300",
+      "cache-control": active.kind === "original" ? "public, max-age=3600" : "public, max-age=300",
       "access-control-allow-origin": "*",
       "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'; sandbox",

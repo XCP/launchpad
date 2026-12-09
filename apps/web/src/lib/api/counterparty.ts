@@ -813,11 +813,14 @@ export interface PendingXcpDispense {
 }
 
 /** Pending XCP dispenser fills. Their quantities are subtracted from the
- * confirmed escrow anywhere the site needs a currently actionable book. */
+ * confirmed escrow anywhere the site needs a currently actionable book.
+ * Revalidate matches `fetchXcpDispensers` (60s) so fallback pricing never
+ * collapses ISR pages (including `/faq`) down to 10-second revalidation; live
+ * buyer dispenser safety on `/dispense` comes from `/v2/mempool` (15s). */
 export async function fetchPendingXcpDispenses(): Promise<PendingXcpDispense[]> {
   const data = await get<Paginated<{ params?: Partial<PendingXcpDispense> }>>(
     `/mempool/events/DISPENSE?limit=500`,
-    10,
+    60,
   );
   return (data.result ?? [])
     .map((event) => event.params)
