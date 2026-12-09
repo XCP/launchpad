@@ -23,6 +23,7 @@ import { fetchAssetLaunch, fetchLaunchOriginal } from "@/lib/api/asset-launch";
 import { foldPointsToCandles, type ChartResolution } from "@/lib/candles";
 import { fetchAssetDescription } from "@/lib/api/asset-description";
 import { fetchMarketPrices } from "@/lib/api/price";
+import { priceChangePercent } from "@/lib/market";
 import { METADATA_ORIGIN, metadataImageUrl } from "@/lib/metadata";
 import { isLocale, localePath } from "@/lib/i18n/locales";
 import { localeAlternates, openGraphLocale } from "@/lib/i18n/seo";
@@ -32,6 +33,7 @@ import {
   launchPhase,
   windowIsExact,
 } from "@/lib/xcp69";
+import { HomeToolbar } from "@/app/[lang]/_components/home-toolbar";
 import { LaunchView } from "@/app/[lang]/[asset]/_components/launch-view";
 import { fetchAssetOrigin } from "@/lib/api/asset-origin";
 
@@ -213,7 +215,15 @@ export default async function LaunchPage({
       : Promise.resolve(null),
     assetDescription(asset, fm.description, fm.mime_type, indexed?.displayDescription ?? null),
   ]);
-  const { xcp: xcpUsd, btc: btcUsd } = prices;
+  const { xcp: xcpUsd, btc: btcUsd, btcUsd30dAgo, xcpUsd30dAgo } = prices;
+  const btcChange30d =
+    btcUsd !== null && btcUsd30dAgo !== null
+      ? priceChangePercent(btcUsd, btcUsd30dAgo)
+      : null;
+  const xcpChange30d =
+    xcpUsd !== null && xcpUsd30dAgo !== null
+      ? priceChangePercent(xcpUsd, xcpUsd30dAgo)
+      : null;
   const burnedQuantity = indexed?.burnedQuantity ?? "0";
   const circulatingRaw = circulatingSupplyRaw(fm.hard_cap, burnedQuantity);
   // The creator's own trades on this asset, for the chart's markers. Indexed
@@ -281,26 +291,35 @@ export default async function LaunchPage({
   }
 
   return (
-    <LaunchView
-      asset={asset}
-      fm={fm}
-      conforming={conforming}
-      phase={phase}
-      blockHeight={blockHeight}
-      mints={mints}
-      pool={pool}
-      candles={candles}
-      xcpUsd={xcpUsd}
-      launchXcpUsd={indexed?.launchXcpUsd ?? null}
-      btcUsd={btcUsd}
-      feeSats={feeSats}
-      devTrades={devTrades}
-      concentration={concentration}
-      holderCount={holderCount}
-      poolVolume={poolVolume}
-      displayDescription={displayDescription}
-      burnedQuantity={burnedQuantity}
-      assetOrigin={assetOrigin}
-    />
+    <div className="space-y-8">
+      <HomeToolbar
+        height={blockHeight}
+        btcUsd={btcUsd}
+        xcpUsd={xcpUsd}
+        btcChange30d={btcChange30d}
+        xcpChange30d={xcpChange30d}
+      />
+      <LaunchView
+        asset={asset}
+        fm={fm}
+        conforming={conforming}
+        phase={phase}
+        blockHeight={blockHeight}
+        mints={mints}
+        pool={pool}
+        candles={candles}
+        xcpUsd={xcpUsd}
+        launchXcpUsd={indexed?.launchXcpUsd ?? null}
+        btcUsd={btcUsd}
+        feeSats={feeSats}
+        devTrades={devTrades}
+        concentration={concentration}
+        holderCount={holderCount}
+        poolVolume={poolVolume}
+        displayDescription={displayDescription}
+        burnedQuantity={burnedQuantity}
+        assetOrigin={assetOrigin}
+      />
+    </div>
   );
 }
