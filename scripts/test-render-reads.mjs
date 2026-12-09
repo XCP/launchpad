@@ -42,12 +42,12 @@ async function loadPage(name, relativePath) {
       }));
       builder.onResolve({ filter: /^@launchpad\/xcp69\// }, ({ path: name }) => ({ path: require.resolve(name) }));
       builder.onResolve({ filter: /^(@opennextjs\/cloudflare|next\/navigation|@\/lib\/i18n\/server|@\/components\/lazy-link)$/ }, ({ path: name }) => ({ path: name, namespace: "fixture" }));
-      builder.onResolve({ filter: /^@\/app\/\[lang\]\/(?:\[asset\]\/)?_components\/(launch-view|home-toolbar|launch-sections)$/ }, ({ path: name }) => ({ path: name, namespace: "fixture" }));
+      builder.onResolve({ filter: /^@\/app\/\[lang\]\/(?:\[asset\]\/)?_components\/(launch-view|home-toolbar|home-chat-bar|launch-sections)$/ }, ({ path: name }) => ({ path: name, namespace: "fixture" }));
       builder.onLoad({ filter: /.*/, namespace: "fixture" }, ({ path: name }) => {
         if (name === "@opennextjs/cloudflare") return { contents: "export const getCloudflareContext = async () => globalThis.__renderReadFixture.context;", loader: "js" };
         if (name === "next/navigation") return { contents: "export function notFound() { throw new Error('NEXT_HTTP_ERROR_FALLBACK;404'); }", loader: "js" };
         if (name === "@/lib/i18n/server") return { contents: "export const getMessages = async () => ({}); export const getT = async () => (message) => message;", loader: "js" };
-        const exportName = name.endsWith("launch-view") ? "LaunchView" : name.endsWith("home-toolbar") ? "HomeToolbar" : name.endsWith("launch-sections") ? "LaunchSections" : "LazyLink";
+        const exportName = name.endsWith("launch-view") ? "LaunchView" : name.endsWith("home-toolbar") ? "HomeToolbar" : name.endsWith("home-chat-bar") ? "HomeChatBar" : name.endsWith("launch-sections") ? "LaunchSections" : "LazyLink";
         return { contents: `import React from 'react'; export function ${exportName}(props) { return React.createElement('div', {'data-view': '${exportName}', 'data-description': props.displayDescription, 'data-xcp': props.xcpUsd, 'data-btc': props.btcUsd, 'data-day-ago': props.xcpUsdDayAgo, 'data-btc-change': props.btcChange30d, 'data-xcp-change': props.xcpChange30d, 'data-phase': props.phase, 'data-conforming': props.conforming}, props.children); }`, loader: "js" };
       });
     } }],

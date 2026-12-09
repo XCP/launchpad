@@ -1212,7 +1212,8 @@
     "app/[lang]/_components/launch-sections.tsx"
   ],
   "Chat": [
-    "components/chat-panel.tsx"
+    "components/chat-panel.tsx",
+    "components/site-presence.tsx"
   ],
   "Chat connections: {n}": [
     "components/chat-panel.tsx"
@@ -1225,6 +1226,9 @@
   ],
   "Chat messages": [
     "components/chat-panel.tsx"
+  ],
+  "Chat open": [
+    "app/[lang]/_components/home-chat-bar.tsx"
   ],
   "Check the amount, units, and decimal places.": [
     "components/compose-error.tsx"
@@ -1265,7 +1269,8 @@
     "components/ui/dialog.tsx"
   ],
   "Close chat": [
-    "components/chat-panel.tsx"
+    "components/chat-panel.tsx",
+    "components/site-presence.tsx"
   ],
   "Closed": [
     "app/[lang]/[asset]/_components/launch-view.tsx",
@@ -1452,6 +1457,9 @@
   "Could not refresh the quote. Try again.": [
     "app/[lang]/dispense/_lib/use-dispense-router.ts",
     "app/[lang]/swap/_components/swap-widget.tsx"
+  ],
+  "Could not update chat mode.": [
+    "components/chat-panel.tsx"
   ],
   "Could not update this ban.": [
     "components/chat-panel.tsx"
@@ -1929,6 +1937,9 @@
   "Holder burns and explicit destructions of launch tokens. Excludes LP tokens and failed-mint cleanup. Token amounts stay separate by asset.": [
     "app/[lang]/stats/_components/ecosystem-activity.tsx"
   ],
+  "Holder-only (1 XCP)": [
+    "components/chat-panel.tsx"
+  ],
   "Holders": [
     "app/[lang]/[asset]/_components/activity-tabs.tsx",
     "app/[lang]/[asset]/_components/launch-stats.tsx",
@@ -2204,6 +2215,9 @@
   ],
   "LIVE · {asset}": [
     "app/[lang]/[asset]/_components/scheduled-pulse.tsx"
+  ],
+  "Live chat": [
+    "app/[lang]/_components/home-chat-bar.tsx"
   ],
   "Load {amount} XCP via {address}": [
     "app/[lang]/dispense/_lib/use-dispense-router.ts"
@@ -2516,7 +2530,7 @@
   "Most active burns": [
     "app/[lang]/stats/_components/ecosystem-activity.tsx"
   ],
-  "Must hold 10 XCP to chat.": [
+  "Must hold 1 XCP to chat.": [
     "components/chat-panel.tsx"
   ],
   "Mute {name}": [
@@ -2854,7 +2868,8 @@
     "app/[lang]/_components/market-pulse.tsx"
   ],
   "Open chat": [
-    "components/chat-panel.tsx"
+    "app/[lang]/_components/home-chat-bar.tsx",
+    "components/site-presence.tsx"
   ],
   "open LP": [
     "app/[lang]/activity/_components/activity-view.tsx"
@@ -3005,6 +3020,9 @@
   ],
   "Place limit sell": [
     "app/[lang]/[asset]/_components/trade-panel.tsx"
+  ],
+  "Please wait before sending the same message again.": [
+    "components/chat-panel.tsx"
   ],
   "PNG, JPEG, WEBP or GIF · {limit} · square (1:1) recommended": [
     "app/[lang]/create/page.tsx"
@@ -3584,6 +3602,9 @@
   ],
   "Takes effect when it confirms. {tx}": [
     "app/[lang]/dispense/_components/bridge.tsx"
+  ],
+  "Talk launches, ask questions, or drop a $TICKER": [
+    "app/[lang]/_components/home-chat-bar.tsx"
   ],
   "Target": [
     "app/[lang]/[asset]/_components/launch-stats.tsx",

@@ -12,11 +12,13 @@ const target = "a".repeat(64);
 const secret = "chat-test-secret-0123456789abcdef0123456789";
 const listBans = vi.fn();
 const setBan = vi.fn();
+const getSettings = vi.fn();
+const setHolderOnly = vi.fn();
 const env = {
   SESSION_SECRET: "session-test-secret-0123456789abcdef",
   CHAT_HANDLE_SECRET: secret,
   CHAT_ADMIN_ADDRESSES: admin,
-  CHAT_ROOM: { idFromName: vi.fn(() => "global"), get: vi.fn(() => ({ listBans, setBan })) },
+  CHAT_ROOM: { idFromName: vi.fn(() => "global"), get: vi.fn(() => ({ listBans, setBan, getSettings, setHolderOnly })) },
 };
 
 beforeEach(() => {
@@ -24,6 +26,8 @@ beforeEach(() => {
   vi.mocked(getCloudflareContext).mockResolvedValue({ env } as unknown as Awaited<ReturnType<typeof getCloudflareContext>>);
   listBans.mockResolvedValue([]);
   setBan.mockImplementation(async (authorId, banned) => ({ ok: true, authorId, banned, ban: null }));
+  getSettings.mockResolvedValue({ holderOnly: false });
+  setHolderOnly.mockImplementation(async (holderOnly) => ({ ok: true, holderOnly }));
 });
 
 async function request(options: { wallet?: string; token?: string; method?: "GET" | "POST"; origin?: string; body?: unknown; raw?: string; contentType?: string } = {}) {
@@ -42,7 +46,8 @@ describe("chat moderation authorization", () => {
       const response = await identityGET(await request({ wallet, method: "GET" }));
       expect((await response.json()).isAdmin).toBe(wallet === admin);
     }
-    expect(env.CHAT_ROOM.get).not.toHaveBeenCalled();
+    expect(listBans).not.toHaveBeenCalled();
+    expect(setBan).not.toHaveBeenCalled();
   });
 
   it("rejects ordinary wallets, forged cookies and client-supplied admin claims before room access", async () => {
@@ -60,19 +65,26 @@ describe("chat moderation authorization", () => {
     expect(setBan).not.toHaveBeenCalled();
   });
 
-  it("returns private ban lists and forwards only the opaque target and decision", async () => {
+  it("returns private ban lists and holder-only mode and forwards only validated admin mutations", async () => {
     const ban = { authorId: target, handle: "FrogABCD", createdAt: Date.now() };
     listBans.mockResolvedValueOnce([ban]);
+    getSettings.mockResolvedValueOnce({ holderOnly: true });
     const response = await GET(await request({ method: "GET" }));
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(await response.json()).toEqual({ bans: [ban] });
+    expect(await response.json()).toEqual({ bans: [ban], holderOnly: true });
     for (const banned of [true, false]) {
       const updated = await POST(await request({ body: { address: admin, authorId: target, banned, isAdmin: true, handle: "forged" } }));
       expect(updated.status).toBe(200);
       expect(updated.headers.get("cache-control")).toBe("private, no-store");
       expect(setBan).toHaveBeenLastCalledWith(target, banned);
       expect(JSON.stringify(await updated.json())).not.toContain(admin);
+    }
+    for (const holderOnly of [true, false]) {
+      const toggled = await POST(await request({ body: { address: admin, holderOnly } }));
+      expect(toggled.status).toBe(200);
+      expect(await toggled.json()).toEqual({ ok: true, holderOnly });
+      expect(setHolderOnly).toHaveBeenLastCalledWith(holderOnly);
     }
   });
 
@@ -83,13 +95,14 @@ describe("chat moderation authorization", () => {
   });
 
   it("bounds actual body size and rejects malformed target/decisions without mutation", async () => {
-    for (const body of [[], { address: admin, authorId: "bad", banned: true }, { address: admin, authorId: target, banned: "false" }, { address: admin, authorId: target }]) {
+    for (const body of [[], { address: admin, authorId: "bad", banned: true }, { address: admin, authorId: target, banned: "false" }, { address: admin, authorId: target }, { address: admin, holderOnly: "yes" }, { address: admin, holderOnly: true, authorId: target, banned: true }]) {
       expect((await POST(await request({ body }))).status).toBe(400);
     }
     expect((await POST(await request({ raw: "{bad" }))).status).toBe(400);
     expect((await POST(await request({ raw: JSON.stringify({ padding: "🐸".repeat(1100) }) }))).status).toBe(400);
     expect((await POST(await request({ contentType: "text/plain" }))).status).toBe(415);
     expect(setBan).not.toHaveBeenCalled();
+    expect(setHolderOnly).not.toHaveBeenCalled();
   });
 
   it("prevents accidental self-ban but permits undoing an existing one", async () => {

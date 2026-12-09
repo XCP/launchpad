@@ -1,5 +1,5 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import { isChatAuthorId, type ChatBan, type ChatBanResult } from "@launchpad/chat";
+import { isChatAuthorId, type ChatBan, type ChatBanResult, type ChatSettings, type ChatSettingsResult } from "@launchpad/chat";
 import { chatIdentity } from "@/lib/chat-identity";
 import { chatReply as reply, isChatAdmin, readChatBody } from "@/lib/chat-server";
 import { readCookie, readSession, sameOrigin, SESSION_COOKIE } from "@/lib/session";
@@ -12,6 +12,8 @@ interface ModerationEnv {
     get(id: unknown): {
       listBans(): Promise<ChatBan[]>;
       setBan(authorId: string, banned: boolean): Promise<ChatBanResult>;
+      getSettings(): Promise<ChatSettings>;
+      setHolderOnly(enabled: boolean): Promise<ChatSettingsResult>;
     };
   };
 }
@@ -31,7 +33,8 @@ export async function GET(request: Request) {
   try {
     const session = await adminSession(request);
     if (session.response) return session.response;
-    return reply({ bans: await session.room!.listBans() }, 200);
+    const [bans, settings] = await Promise.all([session.room!.listBans(), session.room!.getSettings()]);
+    return reply({ bans, holderOnly: settings.holderOnly }, 200);
   } catch {
     return reply({ error: "unavailable" }, 503);
   }
@@ -52,6 +55,13 @@ export async function POST(request: Request) {
       return reply({ error: "invalid_request" }, 400);
     }
     if (data.address !== session.address) return reply({ error: "session_mismatch" }, 409);
+    if ("holderOnly" in data) {
+      if (typeof data.holderOnly !== "boolean" || "authorId" in data || "banned" in data) {
+        return reply({ error: "invalid_request" }, 400);
+      }
+      const result = await session.room!.setHolderOnly(data.holderOnly);
+      return reply(result, result.ok ? 200 : 400);
+    }
     if (!isChatAuthorId(data.authorId) || typeof data.banned !== "boolean") return reply({ error: "invalid_request" }, 400);
     // A stray menu click should not ban the admin's own chat identity.
     const own = await chatIdentity(session.address!, session.bindings!.CHAT_HANDLE_SECRET!);

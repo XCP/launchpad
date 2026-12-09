@@ -22,19 +22,25 @@ export interface ChatMessage {
 }
 /** Counts are connected sockets, including read-only viewers and multiple tabs. */
 export type ChatFrame =
-  | { type: "history"; messages: ChatMessage[]; count?: number }
+  | { type: "history"; messages: ChatMessage[]; count?: number; holderOnly?: boolean }
   | { type: "message"; message: ChatMessage; count?: number }
-  | { type: "presence"; count: number };
-export interface ChatPost { requestId: string; authorId: string; handle: string; text: string }
+  | { type: "presence"; count: number }
+  | { type: "settings"; holderOnly: boolean; count?: number };
+export interface ChatPost { requestId: string; authorId: string; handle: string; text: string; ipHash?: string }
 export type ChatPostResult =
   | { ok: true; message: ChatMessage }
-  | { ok: false; error: "invalid_message" | "rate_limited" | "disabled" | "muted" | "banned"; /** Seconds. */ retryAfter?: number };
+  | { ok: false; error: "invalid_message" | "rate_limited" | "duplicate_message" | "disabled" | "muted" | "banned"; /** Seconds. */ retryAfter?: number };
 export interface ChatBan { authorId: string; handle: string; createdAt: number }
 export type ChatBanResult =
   | { ok: true; authorId: string; banned: boolean; ban: ChatBan | null }
   | { ok: false; error: "invalid_author" | "ban_limit" };
+export interface ChatSettings { holderOnly: boolean }
+export type ChatSettingsResult =
+  | { ok: true; holderOnly: boolean }
+  | { ok: false; error: "invalid_settings" };
 
 export const isChatAuthorId = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+export const isChatIpHash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 export const isChatHandle = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z][A-Za-z0-9_-]{2,47}$/.test(value);
 export const isChatRequestId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(value);
 
@@ -77,8 +83,12 @@ const object = (value: unknown): value is Record<string, unknown> => typeof valu
 
 export function normalizeChatPost(value: unknown): ChatPost | null {
   if (!object(value) || !isChatRequestId(value.requestId) || !isChatAuthorId(value.authorId) || !isChatHandle(value.handle)) return null;
+  if (value.ipHash !== undefined && !isChatIpHash(value.ipHash)) return null;
   const text = normalizeChatText(value.text);
-  return text === null ? null : { requestId: value.requestId, authorId: value.authorId, handle: chatHandle(value.authorId), text };
+  return text === null ? null : {
+    requestId: value.requestId, authorId: value.authorId, handle: chatHandle(value.authorId), text,
+    ...(value.ipHash !== undefined ? { ipHash: value.ipHash } : {}),
+  };
 }
 
 function parseMessage(value: unknown): ChatMessage | null {
@@ -100,16 +110,18 @@ export function parseChatFrame(value: unknown): ChatFrame | null {
   if (value.count !== undefined && (!Number.isSafeInteger(value.count) || (value.count as number) < 0 || (value.count as number) > CHAT_MAX_CONNECTIONS)) return null;
   const count = value.count === undefined ? {} : { count: value.count as number };
   if (value.type === "presence") return value.count === undefined ? null : { type: "presence", count: value.count as number };
+  if (value.type === "settings") return typeof value.holderOnly === "boolean" ? { type: "settings", holderOnly: value.holderOnly, ...count } : null;
   if (value.type === "message") {
     const message = parseMessage(value.message);
     return message ? { type: "message", message, ...count } : null;
   }
   if (value.type === "history" && Array.isArray(value.messages) && value.messages.length <= CHAT_MAX_MESSAGES) {
+    if (value.holderOnly !== undefined && typeof value.holderOnly !== "boolean") return null;
     const messages = value.messages.map(parseMessage);
     if (messages.some((message) => message === null)) return null;
     const valid = messages as ChatMessage[];
     if (new Set(valid.map((message) => message.id)).size !== valid.length) return null;
-    return { type: "history", messages: valid, ...count };
+    return { type: "history", messages: valid, ...count, ...(value.holderOnly === undefined ? {} : { holderOnly: value.holderOnly }) };
   }
   return null;
 }

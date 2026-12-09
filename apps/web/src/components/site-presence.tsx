@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Hint } from "@/components/ui/tooltip";
 import { useT } from "@/lib/i18n/client";
+import { useChatContext } from "@/providers/chat-context";
 
 const WS_BASE = "wss://api.xcp.fun";
 const MAX_BACKOFF_MS = 30_000;
@@ -50,6 +51,7 @@ function visitorId(): string {
  */
 export function SitePresenceBadge() {
   const t = useT();
+  const { visible, toggleChat } = useChatContext();
   const [count, setCount] = useState<number | null>(null);
   const attemptRef = useRef(0);
 
@@ -112,25 +114,38 @@ export function SitePresenceBadge() {
     };
   }, []);
 
-  // A fixed overlay now, not a nav item — so there is no layout to reserve
-  // and nothing shifts when the socket answers. It simply isn't there until
-  // there is a number worth showing.
-  if (count === null || count < MIN_TO_SHOW) return null;
+  const showCount = count !== null && count >= MIN_TO_SHOW;
 
   return (
     <div className="chat-presence-badge fixed left-4 z-40">
       <Hint
-        content={t(
-          "People with xcp.fun open right now, including you. Several tabs from the same browser count once. Closing the tab removes you.",
-        )}
+        content={showCount
+          ? t(
+              "People with xcp.fun open right now, including you. Several tabs from the same browser count once. Closing the tab removes you.",
+            )
+          : t("Open chat")}
       >
-        <span
-          tabIndex={0}
-          className="modal-pop inline-flex cursor-default items-center gap-1.5 rounded-full border border-gray-200 dark:border-gray-800 bg-white/95 dark:bg-gray-900/95 px-3 py-2 text-xs font-medium text-gray-500 dark:text-gray-400 shadow-lg backdrop-blur focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500"
+        <button
+          type="button"
+          onClick={toggleChat}
+          aria-expanded={visible}
+          aria-label={visible ? t("Close chat") : t("Open chat")}
+          className="modal-pop inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-full border border-gray-200 bg-white/95 px-3 py-2 text-xs font-medium text-gray-600 shadow-lg backdrop-blur transition-all hover:border-purple-300 hover:text-gray-900 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500 dark:border-gray-800 dark:bg-gray-900/95 dark:text-gray-300 dark:hover:border-purple-700 dark:hover:text-gray-100"
         >
-          <span aria-hidden className="size-2 rounded-full bg-green-500" />
-          {t("{count} online", { count })}
-        </span>
+          {showCount && (
+            <>
+              <span className="inline-flex items-center gap-1.5">
+                <span aria-hidden className="size-2 rounded-full bg-green-500" />
+                <span className="tabular-nums">{t("{count} online", { count })}</span>
+              </span>
+              <span aria-hidden className="h-3 w-px bg-gray-200 dark:bg-gray-700" />
+            </>
+          )}
+          <span className="inline-flex items-center gap-1 font-semibold text-gray-800 dark:text-gray-100">
+            <span aria-hidden>💬</span>
+            <span>{t("Chat")}</span>
+          </span>
+        </button>
       </Hint>
     </div>
   );

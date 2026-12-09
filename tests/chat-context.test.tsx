@@ -59,7 +59,7 @@ function ResolvedPage({ asset, eligible }: { asset: string; eligible: boolean })
 function Page({ path }: { path: string }) {
   const page = pages[path];
   if (page?.wait) use(page.wait);
-  return page?.asset ? <ResolvedPage asset={page.asset} eligible={page.eligible !== false} /> : <p>Non-chat page</p>;
+  return page?.asset ? <ResolvedPage asset={page.asset} eligible={page.eligible !== false} /> : <p data-page={path}>Site page {path}</p>;
 }
 function Probe() {
   current = useChatContext();
@@ -84,10 +84,10 @@ beforeEach(() => {
   boundary.desktop = true; boundary.locale = "en";
   boundary.wallet = { status: "connected", address: "wallet-one" };
   boundary.session = { address: "wallet-one" };
-  pages = { "/PEPE": { asset: "PEPE" }, "/FROG": { asset: "FROG" }, "/DEAD": { asset: "DEAD", eligible: false } };
+  pages = { "/": {}, "/swap": {}, "/dispense": {}, "/PEPE": { asset: "PEPE" }, "/FROG": { asset: "FROG" }, "/DEAD": { asset: "DEAD", eligible: false } };
   boundary.fetch.mockImplementation(async (url: string) => url === "/api/chat/moderation"
-    ? Response.json({ bans: [{ authorId, handle: chatHandle(authorId), createdAt: Date.now() }] })
-    : Response.json({ address: boundary.wallet.address, authorId, handle: chatHandle(authorId), isAdmin: true }));
+    ? Response.json({ bans: [{ authorId, handle: chatHandle(authorId), createdAt: Date.now() }], holderOnly: false })
+    : Response.json({ address: boundary.wallet.address, authorId, handle: chatHandle(authorId), isAdmin: true, holderOnly: false, holdsMinimum: true }));
   vi.stubGlobal("fetch", boundary.fetch); vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("matchMedia", () => ({ matches: boundary.desktop, addEventListener: (_type: string, fn: () => void) => mediaListeners.add(fn), removeEventListener: (_type: string, fn: () => void) => mediaListeners.delete(fn) }));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
@@ -97,8 +97,33 @@ afterEach(async () => {
   vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
 });
 
-describe("persistent chat asset navigation", () => {
-  it("keeps one socket and identity across eligible remounts and same-route clicks", async () => {
+describe("persistent site-wide chat navigation", () => {
+  it("opens zero sockets or identity reads on passive homepage and non-launch visits, then stays connected across / -> /PEPE -> /swap", async () => {
+    await mount("/");
+    expect(Socket.all).toHaveLength(0);
+    expect(boundary.fetch).not.toHaveBeenCalled();
+    expect(current.visible).toBe(false);
+    // Visitor opens chat on homepage -> connects 1 socket and switches smoothly across pages.
+    await act(() => current.openChat());
+    expect(Socket.all).toHaveLength(1);
+    expect(current.floatingOpen).toBe(true);
+    await act(() => Socket.all[0].open());
+    await navigate("/PEPE");
+    expect(current.expanded).toBe(true);
+    expect(current.floatingOpen).toBe(false);
+    expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
+    await navigate("/swap");
+    expect(current.expanded).toBe(false);
+    expect(current.floatingOpen).toBe(true);
+    expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
+    expect(current.status).toBe("live");
+    // Closing chat releases the socket immediately.
+    await act(() => current.closeChat());
+    expect(Socket.all[0].closed).toBe(true);
+    expect(current.status).toBe("offline");
+  });
+
+  it("keeps one socket and identity across inline launch remounts and same-route clicks", async () => {
     await mount(); await act(() => Socket.all[0].open());
     await navigate("/FROG"); await navigate("/FROG"); await navigate("/PEPE");
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
@@ -118,25 +143,26 @@ describe("persistent chat asset navigation", () => {
   });
 
   it("preserves mobile-open state, drafts, retry identity, cooldown and moderation across pages", async () => {
-    boundary.desktop = false; await mount(); expect(Socket.all).toHaveLength(0);
-    await act(() => current.setOpen(true)); await act(() => Socket.all[0].open());
+    boundary.desktop = false; await mount("/"); expect(Socket.all).toHaveLength(0);
+    await act(() => current.openChat()); await act(() => Socket.all[0].open());
     const memory = { draft: "Unsent $FROG", request: { text: "Unsent $FROG", address: "wallet-one", id: "request-12345" }, cooldownUntil: Date.now() + 3000, error: "Retry later" };
     await act(() => { current.rememberDraft("wallet-one", memory); current.setShowBanned(true); });
     await act(() => current.moderation.load());
     await navigate("/FROG");
+    await navigate("/swap");
     expect(current.open).toBe(true); expect(current.drafts["wallet-one"]).toEqual(memory);
     expect(current.showBanned).toBe(true); expect(current.moderation.bans).toHaveLength(1);
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(false);
-    await act(() => current.setOpen(false)); expect(Socket.all[0].closed).toBe(true);
+    await act(() => current.closeChat()); expect(Socket.all[0].closed).toBe(true);
     expect(current.drafts["wallet-one"]).toEqual(memory);
   });
 
-  it("does not connect on initially refunded or non-chat pages", async () => {
+  it("does not auto-connect on refunded or non-launch pages until opened", async () => {
     await mount("/DEAD"); expect(Socket.all).toHaveLength(0);
     await navigate("/dispense"); expect(Socket.all).toHaveLength(0);
   });
 
-  it.each(["/DEAD", "/dispense", "/NOPE"])("closes after a committed ineligible destination %s", async (path) => {
+  it.each(["/DEAD", "/dispense", "/NOPE"])("closes when leaving a desktop inline launch for %s without floating chat open", async (path) => {
     await mount(); await navigate(path);
     expect(Socket.all).toHaveLength(1); expect(Socket.all[0].closed).toBe(true);
     expect(current.status).toBe("offline");
@@ -167,7 +193,7 @@ describe("persistent chat asset navigation", () => {
     await act(() => current.setCollapsed(false)); expect(Socket.all).toHaveLength(2);
   });
 
-  it("keeps locale-aware asset links and closes when an eligible page becomes refunded", async () => {
+  it("keeps locale-aware asset links and closes inline sidebar when an eligible page becomes refunded", async () => {
     boundary.locale = "ja";
     pages["/ja/PEPE"] = { asset: "PEPE" }; pages["/ja/FROG"] = { asset: "FROG" };
     await mount("/ja/PEPE"); await navigate("/FROG");
