@@ -587,12 +587,12 @@ describe("chat connections and private moderation", () => {
     expect(chatSockets()).toHaveLength(0);
   });
 
-  it("starts homepage chat collapsed with a zero-socket preview bar, expands inline on click, collapses cleanly, and preserves drafts", async () => {
+  it("starts homepage chat as a bottom-right pill with 0 sockets, opens a bottom-center fixed overlay on click, closes cleanly, and preserves drafts", async () => {
     boundary.pathname = "/";
     const baseFetch = boundary.fetch.getMockImplementation()!;
     boundary.fetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).includes("/v2/chat/preview")) {
-        return new Response(JSON.stringify({ result: { messages: [message(10, "live preview strolling by")], count: 7 } }), { status: 200 });
+        return new Response(JSON.stringify({ result: { messages: [message(10, "preview msg")], count: 7 } }), { status: 200 });
       }
       return baseFetch(input, init);
     });
@@ -604,30 +604,33 @@ describe("chat connections and private moderation", () => {
       </LocaleProvider>,
     ));
     await act(() => window.dispatchEvent(new StorageEvent("storage", { key: null })));
-    expect(document.querySelector("[data-home-chat]")).toBeTruthy();
+    expect(document.querySelector("[data-home-chat] .chat-bubble")).toBeTruthy();
+    expect(document.querySelector("[data-home-chat-dock]")).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(chatSockets()).toHaveLength(0);
     expect(transcript()).toBeNull();
-    expect(document.querySelector("[data-home-chat-preview]")?.textContent).toContain("live preview strolling by");
     expect(document.querySelector('[aria-label="Chat connections: 7"]')).toBeTruthy();
-    // Clicking the preview bar expands inline and opens the live WebSocket.
+    // Clicking the bottom-right pill opens the wide fixed bottom-center overlay and connects.
     await click(button("Open chat"));
     expect(chatSockets()).toHaveLength(1);
+    expect(document.querySelector("[data-home-chat-dock]")).toBeTruthy();
+    expect(document.querySelector("[data-home-chat] .chat-bubble")).toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await act(() => { newestSocket().open(); newestSocket().frame({ type: "history", messages: [message(1, "homepage inline msg")], count: 4 }); });
-    expect(transcript().textContent).toContain("homepage inline msg");
+    await act(() => { newestSocket().open(); newestSocket().frame({ type: "history", messages: [message(1, "homepage overlay msg")], count: 4 }); });
+    expect(transcript().textContent).toContain("homepage overlay msg");
     expect(document.querySelector('[aria-label="Chat connections: 4"]')).toBeTruthy();
     await type("draft from home");
-    // Collapsing shrinks back to the preview bar and closes the WebSocket.
+    // Closing returns to the bottom-right pill, disconnects the socket, and leaves sidebar collapse untouched.
     const first = newestSocket();
     await click(button("Collapse chat"));
     expect(first.closed).toBe(true);
     expect(transcript()).toBeNull();
-    expect(button("Open chat")).toBeTruthy();
-    // Re-expanding reconnects and restores the draft inline.
+    expect(document.querySelector("[data-home-chat] .chat-bubble")).toBeTruthy();
+    expect(localStorage.getItem("xcpfun:chat-collapsed:v1")).toBeNull();
+    // Re-opening reconnects and restores the draft.
     await click(button("Open chat"));
     expect(chatSockets()).toHaveLength(2);
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector("[data-home-chat-dock]")).toBeTruthy();
     expect(input().value).toBe("draft from home");
   });
 });

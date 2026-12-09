@@ -3,14 +3,14 @@
 /* Active asset pages retain their 672px main panel. The sidebar appears
    only when both columns and their gap fit inside the existing 992px frame. */
 .chat-launch-layout { margin-inline: auto; max-width: 672px; padding-bottom: 5rem; }
-.chat-bubble, .chat-pending-dock, .chat-presence-badge {
+.chat-bubble, .chat-pending-dock, .chat-presence-badge, .chat-home-dock {
   bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
 }
 .chat-sheet {
   height: min(36rem, calc(100dvh - 2rem));
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
-body:has([data-launch-chat] .chat-bubble) .chat-pending-dock {
+body:has([data-launch-chat] .chat-bubble, [data-home-chat] .chat-bubble) .chat-pending-dock {
   bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
 }
 @media (min-width: 1024px) {
