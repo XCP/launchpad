@@ -374,13 +374,7 @@ function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, be
       <form onSubmit={send} className="shrink-0 border-t border-gray-100 px-3 py-2 dark:border-gray-800">
         {wallet.status !== "connected" || !wallet.address ? (
           <div ref={guidance} tabIndex={-1} className="text-gray-500 outline-none dark:text-gray-400">{t("Connect a wallet to chat.")}</div>
-        ) : <>
-          <div ref={guidance} tabIndex={-1} id={helpId} role="status"
-            title={seconds > 0 ? t("Wait {n}s before sending again.", { n: num.commas(seconds) }) : undefined}
-            aria-label={seconds > 0 && !notice && canPost ? t("Wait {n}s before sending again.", { n: num.commas(seconds) }) : undefined}
-            className={statusMessage ? "mb-1.5 text-[11px] leading-4 text-gray-500 outline-none dark:text-gray-400" : "sr-only"}>
-            {statusMessage}
-          </div>
+        ) : (
           <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
             {ownHandle && <span className="shrink-0 text-[11px] font-semibold text-purple-600 dark:text-purple-400">{ownHandle}</span>}
             <label htmlFor={inputId} className="sr-only">{t("Message")}</label>
@@ -395,13 +389,19 @@ function ChatComposer({ acceptMessage, ref, drafts, rememberDraft, ownHandle, be
               }}
               aria-describedby={helpId} aria-invalid={invalid}
               className={`block min-h-8 min-w-[160px] flex-1 resize-none rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5 text-sm leading-5 text-gray-900 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-100 ${FOCUS}`} />
+            <div ref={guidance} tabIndex={-1} id={helpId} role="status"
+              title={seconds > 0 ? t("Wait {n}s before sending again.", { n: num.commas(seconds) }) : typeof statusMessage === "string" ? statusMessage : undefined}
+              aria-label={seconds > 0 && !notice && canPost ? t("Wait {n}s before sending again.", { n: num.commas(seconds) }) : undefined}
+              className={statusMessage ? "max-w-[260px] shrink-0 truncate tabular-nums text-[11px] leading-4 text-gray-500 outline-none dark:text-gray-400" : "sr-only"}>
+              {statusMessage}
+            </div>
             <div className="flex shrink-0 items-center gap-2">
               {emojiButtons}
               <span className="tabular-nums text-[10px] text-gray-500 dark:text-gray-400">{t("{n}/{max}", { n: num.commas(length), max: CHAT_MAX_CODEPOINTS })}</span>
               {submitButton}
             </div>
           </div>
-        </>}
+        )}
       </form>
     );
   }
