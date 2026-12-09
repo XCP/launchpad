@@ -15,7 +15,7 @@ body:has([data-launch-chat] .chat-bubble, [data-home-chat] .chat-bubble) .chat-p
 }
 @media (min-width: 1024px) {
   .chat-launch-layout:has(.chat-sidebar) { display: grid; grid-template-columns: 672px 288px; gap: 32px; max-width: 992px; }
-  .chat-home-layout:has(.chat-sidebar) { display: grid; grid-template-columns: minmax(0, 1fr) 288px; gap: 24px; align-items: start; }
+  .chat-home-layout:has(.chat-sidebar) { display: grid; grid-template-columns: minmax(0, 1fr) 288px; gap: 32px; align-items: start; }
   .chat-home-layout:has(.chat-sidebar) .home-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .chat-sidebar { position: sticky; top: 6rem; height: min(40rem, calc(100dvh - 8rem)); min-height: 280px; }
 }
