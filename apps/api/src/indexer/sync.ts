@@ -190,7 +190,7 @@ export async function syncLaunches(
   // actually clears partial writes from blocks 999-1000. On a quiet tick at an
   // unchanged tip (`priorHeight === height`), the marker remains `height`.
   const priorHeight = await storedBlockHeight(db);
-  const pendingAnchor = Math.min(priorHeight ?? 0, height);
+  const pendingAnchor = priorHeight === null ? height : Math.min(priorHeight, height);
   await db
     .prepare(
       "INSERT INTO chain_state(key,value) VALUES('pending_index_height',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

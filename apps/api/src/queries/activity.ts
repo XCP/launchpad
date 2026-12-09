@@ -129,10 +129,7 @@ export function listRecentTrades(
             e.token_delta, e.xcp_delta, e.kind, e.counterparty_address,
             ${VENUE} AS venue,
             COALESCE(
-              (SELECT l.divisible FROM launches l
-                WHERE l.asset = e.asset
-                ORDER BY (l.conforming = 1) DESC, l.tx_index DESC
-                LIMIT 1),
+              (SELECT MAX(l.divisible) FROM launches l WHERE l.asset = e.asset),
               1
             ) AS divisible
        FROM asset_events e
@@ -250,10 +247,7 @@ export function listRecentOrders(
             o.token_quantity, o.xcp_quantity, o.token_remaining, o.xcp_remaining,
             o.status, o.expire_index,
             COALESCE(
-              (SELECT l.divisible FROM launches l
-                WHERE l.asset = o.asset
-                ORDER BY (l.conforming = 1) DESC, l.tx_index DESC
-                LIMIT 1),
+              (SELECT MAX(l.divisible) FROM launches l WHERE l.asset = o.asset),
               1
             ) AS divisible
        FROM orders o
