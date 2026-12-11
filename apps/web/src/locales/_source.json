@@ -1317,9 +1317,6 @@
   "Community": [
     "app/[lang]/stats/_components/communities.tsx"
   ],
-  "Community sites": [
-    "components/chat-site-ring.tsx"
-  ],
   "Completed and confirming reward batches, linked to the transactions that sent them.": [
     "app/[lang]/rewards/_components/rewards-content.tsx"
   ],
@@ -2912,6 +2909,7 @@
     "app/[lang]/swap/_components/swap-widget.tsx"
   ],
   "Order books, pool depth & live XCP-69 trade tapes": [
+    "components/chat-site-ring.tsx",
     "components/opreturn-banner.tsx"
   ],
   "Order broadcast": [
@@ -3456,11 +3454,17 @@
   "Share unavailable": [
     "app/[lang]/profile/_components/pools-tab.tsx"
   ],
+  "Show all {n} sites": [
+    "components/chat-site-ring.tsx"
+  ],
   "Show amounts in {currency}": [
     "app/[lang]/[asset]/_components/launch-stats.tsx"
   ],
   "Show amounts in XCP": [
     "app/[lang]/[asset]/_components/launch-stats.tsx"
+  ],
+  "Show fewer": [
+    "components/chat-site-ring.tsx"
   ],
   "Show less": [
     "app/[lang]/[asset]/_components/launch-metadata.tsx"

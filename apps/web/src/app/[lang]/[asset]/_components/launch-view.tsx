@@ -421,7 +421,7 @@ export function LaunchView({
           </div>
         )}
       </div>
-      <ChatPanel />
+      <ChatPanel asset={asset} />
       </div>
       </LaunchRoomProvider>
     );
@@ -788,7 +788,7 @@ export function LaunchView({
       </div>
       </div>
     </div>
-    <ChatPanel />
+    <ChatPanel asset={asset} />
     </div>
   );
 }

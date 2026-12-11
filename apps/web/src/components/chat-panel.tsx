@@ -13,12 +13,12 @@ import { parseChatCommand, resolveChatAuthor } from "@/lib/chat-commands";
 import { parseChatCashtags } from "@/lib/chat-assets";
 import { useChatAssetLinks } from "@/hooks/use-chat-assets";
 import { LazyLink } from "@/components/lazy-link";
-import { ChatSiteRing } from "@/components/chat-site-ring";
+import { TokenSidebarCard } from "@/components/chat-site-ring";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
 
 /** Active launch pages mount this once; a hidden phone bubble owns no socket. */
-export function ChatPanel() {
+export function ChatPanel({ asset }: { asset?: string } = {}) {
   const t = useT();
   const chat = useChatContext();
   const { desktop, expanded, open, setOpen, setCollapsed } = chat;
@@ -34,7 +34,7 @@ export function ChatPanel() {
             <ChatContent {...chat} titleId={titleId}
               close={<button type="button" aria-label={t("Collapse chat")} title={t("Collapse chat")} onClick={() => setCollapsed(true)} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</button>} />
           </div>
-          <ChatSiteRing />
+          <TokenSidebarCard asset={asset} />
         </aside>
       ) : desktop ? bubble : (
         <D.Root open={open} onOpenChange={setOpen}>
