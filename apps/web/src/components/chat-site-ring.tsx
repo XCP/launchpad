@@ -19,8 +19,8 @@ const INITIAL_VISIBLE = 4;
 
 /**
  * Verified ecosystem websites linked from graduated XCP-69 launches. Default
- * order reflects current market cap; at runtime `useSiteRingOrder()` re-sorts
- * them live by graduated token market cap.
+ * order reflects current market cap; on the homepage `useSiteRingOrder()`
+ * re-sorts them live by graduated token market cap.
  */
 export const COMMUNITY_SITES: readonly CommunitySite[] = [
   {
@@ -74,27 +74,22 @@ export const COMMUNITY_SITES: readonly CommunitySite[] = [
   },
 ];
 
+export function findCommunitySite(asset: string | null | undefined): CommunitySite | null {
+  if (!asset) return null;
+  const upper = asset.toUpperCase();
+  return COMMUNITY_SITES.find((site) => site.asset === upper) ?? null;
+}
+
 export function sortCommunitySites(
   sites: readonly CommunitySite[],
   ranks: ReadonlyMap<string, number> | null,
-  featuredAsset?: string | null,
 ): CommunitySite[] {
-  const sorted =
-    !ranks || ranks.size === 0
-      ? [...sites]
-      : [...sites].sort((a, b) => {
-          const ra = ranks.get(a.asset) ?? Number.MAX_SAFE_INTEGER;
-          const rb = ranks.get(b.asset) ?? Number.MAX_SAFE_INTEGER;
-          return ra - rb;
-        });
-
-  const featured = featuredAsset?.toUpperCase();
-  if (!featured) return sorted;
-  const index = sorted.findIndex((site) => site.asset === featured);
-  if (index <= 0) return sorted;
-  const [match] = sorted.splice(index, 1);
-  sorted.unshift(match);
-  return sorted;
+  if (!ranks || ranks.size === 0) return [...sites];
+  return [...sites].sort((a, b) => {
+    const ra = ranks.get(a.asset) ?? Number.MAX_SAFE_INTEGER;
+    const rb = ranks.get(b.asset) ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
 }
 
 function EcosystemSiteCard({
@@ -159,22 +154,48 @@ function EcosystemSiteCard({
 }
 
 /**
- * Unified stack of ecosystem cards beneath desktop chat sitewide:
- * opreturn.art first, followed by community token sites ordered live by
- * graduated market cap. When rendered on a token page whose asset has a
- * community site, that site is pinned right into slot #2 (after opreturn.art).
- * Shows 4 cards by default with a toggle to reveal all sites.
+ * Contextual cards beneath desktop chat on token pages: always shows
+ * opreturn.art first, plus the token's own community site below it when one
+ * exists (1–2 cards total, no full list).
  */
-export function ChatSiteRing({ asset }: { asset?: string } = {}) {
+export function TokenSidebarCards({ asset }: { asset?: string }) {
+  const t = useT();
+  const site = findCommunitySite(asset);
+
+  return (
+    <div className="space-y-2.5">
+      <EcosystemSiteCard
+        href="https://opreturn.art/"
+        title="opreturn.art"
+        subtitle={t("Trading Data")}
+        description={t("Order books, pool depth & live XCP-69 trade tapes")}
+        emoji="🐐"
+      />
+      {site && (
+        <EcosystemSiteCard
+          href={site.href}
+          title={site.name}
+          subtitle={site.host}
+          description={site.description}
+          asset={site.asset}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Unified stack of ecosystem cards beneath homepage desktop chat: opreturn.art
+ * first, followed by community token sites ordered live by graduated market
+ * cap. Shows 4 cards by default with a toggle to reveal all sites.
+ */
+export function ChatSiteRing() {
   const t = useT();
   const num = useNumbers();
   const ranks = useSiteRingOrder();
   const [expanded, setExpanded] = useState(false);
 
-  const ordered = useMemo(
-    () => sortCommunitySites(COMMUNITY_SITES, ranks, asset),
-    [ranks, asset],
-  );
+  const ordered = useMemo(() => sortCommunitySites(COMMUNITY_SITES, ranks), [ranks]);
   const totalCount = 1 + ordered.length;
   const visibleSites = expanded ? ordered : ordered.slice(0, INITIAL_VISIBLE - 1);
 
