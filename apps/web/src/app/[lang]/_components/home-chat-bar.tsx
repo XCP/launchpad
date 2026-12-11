@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { ChatContent, ChatPanel } from "@/components/chat-panel";
+import { OpreturnBanner } from "@/components/opreturn-banner";
 import { useT } from "@/lib/i18n/client";
 import { useNumbers } from "@/lib/i18n/numbers";
 import { useChatContext, useChatRoute } from "@/providers/chat-context";
@@ -96,22 +97,25 @@ export function HomeChatBar() {
   }
 
   return (
-    <aside data-home-chat className="chat-sidebar min-w-0 self-start" aria-labelledby={titleId}>
-      <ChatContent
-        {...chat}
-        titleId={titleId}
-        close={
-          <button
-            type="button"
-            aria-label={t("Collapse chat")}
-            title={t("Collapse chat")}
-            onClick={() => setHomeOpen(false)}
-            className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}
-          >
-            ×
-          </button>
-        }
-      />
+    <aside data-home-chat className="chat-sidebar flex min-w-0 flex-col gap-3 self-start" aria-labelledby={titleId}>
+      <div className="chat-sidebar-panel min-h-0">
+        <ChatContent
+          {...chat}
+          titleId={titleId}
+          close={
+            <button
+              type="button"
+              aria-label={t("Collapse chat")}
+              title={t("Collapse chat")}
+              onClick={() => setHomeOpen(false)}
+              className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}
+            >
+              ×
+            </button>
+          }
+        />
+      </div>
+      <OpreturnBanner variant="compact" />
     </aside>
   );
 }

@@ -38,7 +38,11 @@ export function PressurePanel({
   const num = useNumbers();
   const t = useT();
   const usd = useFiat();
-  const [window, setWindow] = useState<ActivityWindow>("24h");
+  // Start on the shortest window that actually has trades so quiet 24h tokens
+  // open with useful 30d/All ratios instead of an empty box.
+  const [window, setWindow] = useState<ActivityWindow>(() =>
+    activity["24h"].trades > 0 ? "24h" : activity["30d"].trades > 0 ? "30d" : "all",
+  );
   const volume = activity[window];
   // Nothing has ever traded — not a window worth offering tabs for.
   if (activity.all.trades === 0) return null;
@@ -46,14 +50,6 @@ export function PressurePanel({
   const buyVol = fromSats(volume.buyVolXcpRaw);
   const sellVol = fromSats(volume.sellVolXcpRaw);
   const money = (xcp: number) => (xcpUsd ? usd(xcp * xcpUsd) : `${num.compact(xcp)} XCP`);
-
-  if (volume.trades === 0) {
-    return (
-      <div className="mt-4 rounded-3xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-5 text-center text-sm text-gray-500 dark:text-gray-400">
-        {t("No trades in this window.")}
-      </div>
-    );
-  }
 
   const rows: { left: string; right: string; leftN: number; rightN: number }[] = [
     {
@@ -98,28 +94,34 @@ export function PressurePanel({
           </SegmentedList>
         </Tabs>
       </div>
-      {rows.map((r) => {
-        const total = r.leftN + r.rightN;
-        // A 50/50 bar for a zero-activity row would imply balance where there
-        // is simply nothing; render it empty instead.
-        const pct = total > 0 ? (r.leftN / total) * 100 : 0;
-        return (
-          <div key={r.left} className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-sm tabular-nums">
-              <span className="font-medium text-green-700 dark:text-green-400">{r.left}</span>
-              <span className="font-medium text-red-600 dark:text-red-400">{r.right}</span>
+      {volume.trades === 0 ? (
+        <p className="py-2 text-center text-sm text-gray-500 dark:text-gray-400">
+          {t("No trades in this window.")}
+        </p>
+      ) : (
+        rows.map((r) => {
+          const total = r.leftN + r.rightN;
+          // A 50/50 bar for a zero-activity row would imply balance where there
+          // is simply nothing; render it empty instead.
+          const pct = total > 0 ? (r.leftN / total) * 100 : 0;
+          return (
+            <div key={r.left} className="space-y-1.5">
+              <div className="flex items-baseline justify-between text-sm tabular-nums">
+                <span className="font-medium text-green-700 dark:text-green-400">{r.left}</span>
+                <span className="font-medium text-red-600 dark:text-red-400">{r.right}</span>
+              </div>
+              {/* Thinner and desaturated. Three full-width bars at full
+                  strength stacked up read as decoration rather than data — the
+                  ratio is the information, and a 1px rule carries a ratio just
+                  as well as a 6px one. */}
+              <div className="flex h-1 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
+                <div className="bg-green-500/80" style={{ width: `${pct}%` }} />
+                <div className="bg-red-400/80" style={{ width: `${100 - pct}%` }} />
+              </div>
             </div>
-            {/* Thinner and desaturated. Three full-width bars at full
-                strength stacked up read as decoration rather than data — the
-                ratio is the information, and a 1px rule carries a ratio just
-                as well as a 6px one. */}
-            <div className="flex h-1 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
-              <div className="bg-green-500/80" style={{ width: `${pct}%` }} />
-              <div className="bg-red-400/80" style={{ width: `${100 - pct}%` }} />
-            </div>
-          </div>
-        );
-      })}
+          );
+        })
+      )}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import { parseChatCommand, resolveChatAuthor } from "@/lib/chat-commands";
 import { parseChatCashtags } from "@/lib/chat-assets";
 import { useChatAssetLinks } from "@/hooks/use-chat-assets";
 import { LazyLink } from "@/components/lazy-link";
+import { OpreturnBanner } from "@/components/opreturn-banner";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
 
@@ -28,9 +29,12 @@ export function ChatPanel() {
   return (
     <>
       {expanded ? (
-        <aside className="chat-sidebar min-w-0 self-start" aria-labelledby={titleId}>
-          <ChatContent {...chat} titleId={titleId}
-            close={<button type="button" aria-label={t("Collapse chat")} title={t("Collapse chat")} onClick={() => setCollapsed(true)} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</button>} />
+        <aside className="chat-sidebar flex min-w-0 flex-col gap-3 self-start" aria-labelledby={titleId}>
+          <div className="chat-sidebar-panel min-h-0">
+            <ChatContent {...chat} titleId={titleId}
+              close={<button type="button" aria-label={t("Collapse chat")} title={t("Collapse chat")} onClick={() => setCollapsed(true)} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</button>} />
+          </div>
+          <OpreturnBanner variant="compact" />
         </aside>
       ) : desktop ? bubble : (
         <D.Root open={open} onOpenChange={setOpen}>

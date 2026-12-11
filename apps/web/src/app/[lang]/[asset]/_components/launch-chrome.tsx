@@ -261,7 +261,7 @@ export function ArtLightbox({ asset }: { asset: string }) {
       <Dialog open={open} onOpenChange={setOpen} title={asset} variant="lightbox">
         <HeroTokenImage
           asset={asset}
-          className="h-full w-full rounded-2xl object-contain shadow-2xl"
+          className="block h-auto w-auto max-h-[85dvh] max-w-[min(92vw,42rem)] rounded-2xl shadow-2xl"
         />
       </Dialog>
     </>

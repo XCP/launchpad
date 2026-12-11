@@ -1216,6 +1216,7 @@
     "components/chat-panel.tsx"
   ],
   "Chat connections: {n}": [
+    "app/[lang]/_components/home-chat-bar.tsx",
     "components/chat-panel.tsx"
   ],
   "Chat is disabled.": [
@@ -2907,6 +2908,9 @@
   "Order book": [
     "app/[lang]/swap/_components/swap-widget.tsx"
   ],
+  "Order books, pool depth & live XCP-69 trade tapes": [
+    "components/opreturn-banner.tsx"
+  ],
   "Order broadcast": [
     "app/[lang]/[asset]/_components/trade-panel.tsx"
   ],
@@ -3831,7 +3835,8 @@
     "app/[lang]/docs/page.tsx"
   ],
   "Trading Data": [
-    "app/[lang]/_components/launch-sections.tsx"
+    "app/[lang]/_components/launch-sections.tsx",
+    "components/opreturn-banner.tsx"
   ],
   "Trading, burns and minting across XCP-69.": [
     "app/[lang]/stats/_components/stats-content.tsx",

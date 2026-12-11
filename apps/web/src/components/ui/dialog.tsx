@@ -35,11 +35,11 @@ export function Dialog({
       <D.Root open={open} onOpenChange={onOpenChange}>
         <D.Portal>
           <D.Overlay className="backdrop-fade fixed inset-0 z-50 bg-black/70" />
-          <D.Content className="modal-pop fixed left-1/2 top-1/2 z-50 h-[85vh] w-[92vw] max-w-2xl -translate-x-1/2 -translate-y-1/2 focus:outline-none">
+          <D.Content className="modal-pop fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 focus:outline-none">
             <D.Title className="sr-only">{title}</D.Title>
             <D.Close
               aria-label={t("Close")}
-              className="absolute -right-3 -top-3 flex size-9 items-center justify-center rounded-full bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 shadow-lg hover:bg-gray-100 dark:hover:bg-gray-800 sm:-right-4 sm:-top-4"
+              className="absolute -right-3 -top-3 z-10 flex size-9 items-center justify-center rounded-full bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-400 shadow-lg hover:bg-gray-100 dark:hover:bg-gray-800 sm:-right-4 sm:-top-4"
             >
               ✕
             </D.Close>

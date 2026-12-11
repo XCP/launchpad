@@ -4,6 +4,7 @@ import { getMessages } from "@/lib/i18n/server";
 import { makeT, msg } from "@/lib/i18n/t";
 import type { Metadata } from "next";
 import { ActivityView } from "@/app/[lang]/activity/_components/activity-view";
+import { OpreturnBanner } from "@/components/opreturn-banner";
 
 const PAGE_METADATA: Metadata = {
   title: msg("Activity — xcp.fun"),
@@ -49,7 +50,8 @@ export async function generateMetadata({
  */
 export default function ActivityPage() {
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto max-w-5xl space-y-4">
+      <OpreturnBanner />
       <ActivityView />
     </div>
   );
