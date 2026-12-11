@@ -10,12 +10,19 @@ import { useWallet } from "@/lib/wallet/wallet-context";
 import { useSession } from "@/providers/session-context";
 
 const DESKTOP_QUERY = "(min-width: 1024px)";
+const HOME_MARGIN_QUERY = "(min-width: 1680px)";
 const subscribeDesktop = (listener: () => void) => {
   const query = window.matchMedia(DESKTOP_QUERY);
   query.addEventListener("change", listener);
   return () => query.removeEventListener("change", listener);
 };
 const desktopSnapshot = () => window.matchMedia(DESKTOP_QUERY).matches;
+const subscribeHomeMargin = (listener: () => void) => {
+  const query = window.matchMedia(HOME_MARGIN_QUERY);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+};
+const homeMarginSnapshot = () => window.matchMedia(HOME_MARGIN_QUERY).matches;
 
 export interface ChatDraftMemory {
   draft: string;
@@ -55,8 +62,14 @@ function useChatState() {
   const locale = useLocale();
   const [pending, startNavigation] = useTransition();
   const desktop = useSyncExternalStore(subscribeDesktop, desktopSnapshot, () => false);
+  const wideDesktop = useSyncExternalStore(subscribeHomeMargin, homeMarginSnapshot, () => false);
   const [open, setOpen] = useState(false);
-  const [homeOpen, setHomeOpen] = useState(false);
+  // Wide viewports (>= 1680px) dock homepage chat in the right margin outside main
+  // without shrinking the 4-column card grid, so it starts open by default there and
+  // collapsed behind the bottom-right pill on smaller screens until clicked.
+  const [homeOverride, setHomeOverride] = useState<boolean | null>(null);
+  const homeOpen = homeOverride ?? wideDesktop;
+  const setHomeOpen = useCallback((next: boolean) => setHomeOverride(next), []);
   const [collapsed, setCollapsed] = useChatCollapsed();
   const expanded = desktop && !collapsed;
   const visible = expanded || (!desktop && open);

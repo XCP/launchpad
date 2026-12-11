@@ -10,7 +10,7 @@ const boundary = vi.hoisted(() => ({
   router: { push: vi.fn((href: string) => boundary.navigate(href)) },
   wallet: { status: "connected", address: "wallet-one" as string | null },
   session: { address: "wallet-one" as string | null },
-  desktop: true, locale: "en", fetch: vi.fn(),
+  desktop: true, wideDesktop: false, locale: "en", fetch: vi.fn(),
 }));
 vi.mock("next/navigation", async () => {
   const React = await import("react");
@@ -81,7 +81,7 @@ async function navigate(href: string) { await act(() => current.navigateAsset(hr
 
 beforeEach(() => {
   vi.clearAllMocks(); Socket.all = []; mediaListeners.clear(); localStorage.clear();
-  boundary.desktop = true; boundary.locale = "en";
+  boundary.desktop = true; boundary.wideDesktop = false; boundary.locale = "en";
   boundary.wallet = { status: "connected", address: "wallet-one" };
   boundary.session = { address: "wallet-one" };
   pages = {
@@ -97,7 +97,7 @@ beforeEach(() => {
     ? Response.json({ bans: [{ authorId, handle: chatHandle(authorId), createdAt: Date.now() }], holderOnly: false })
     : Response.json({ address: boundary.wallet.address, authorId, handle: chatHandle(authorId), isAdmin: true, holderOnly: false, holdsMinimum: true }));
   vi.stubGlobal("fetch", boundary.fetch); vi.stubGlobal("WebSocket", Socket);
-  vi.stubGlobal("matchMedia", () => ({ matches: boundary.desktop, addEventListener: (_type: string, fn: () => void) => mediaListeners.add(fn), removeEventListener: (_type: string, fn: () => void) => mediaListeners.delete(fn) }));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("1680") ? boundary.wideDesktop : boundary.desktop, addEventListener: (_type: string, fn: () => void) => mediaListeners.add(fn), removeEventListener: (_type: string, fn: () => void) => mediaListeners.delete(fn) }));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => {

@@ -11,16 +11,16 @@ const PREVIEW_URL = "https://api.xcp.fun/v2/chat/preview";
 const PREVIEW_POLL_MS = 30_000;
 
 /**
- * Homepage chat launcher & sticky right sidebar.
+ * Homepage chat launcher & right sidebar.
  *
- * - Mobile (`!desktop`): renders the identical `<ChatPanel />` bottom-right
+ * - Mobile (`< 1024px`): renders the identical `<ChatPanel />` bottom-right
  *   pill + `.chat-sheet` bottom sheet used on launch pages.
- * - Desktop (`desktop`): starts collapsed behind the bottom-right `💬 Chat`
+ * - Desktop (`1024px–1679px`): starts collapsed behind the bottom-right `💬 Chat`
  *   pill (0 WebSockets open; reads the live count from edge-cached
- *   GET /v2/chat/preview). Clicking opens the same sticky 288px `.chat-sidebar`
- *   used on launch pages, shifting the homepage card grid from 4 columns to
- *   3 columns (keeping cards nearly identical in visual size, and dividing 12
- *   cards per page evenly with zero orphan row).
+ *   GET /v2/chat/preview). Clicking opens the 288px `.chat-sidebar` inside the
+ *   992px frame, shifting the homepage card grid from 4 columns to 3 columns.
+ * - Wide desktop (`>= 1680px`): starts open by default, docked in the right
+ *   margin 32px outside the centered 4-column grid without affecting `<main>`.
  *
  * State (`homeOpen`) is independent of the token-page sidebar collapse state.
  */

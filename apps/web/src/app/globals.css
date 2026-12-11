@@ -15,9 +15,19 @@ body:has([data-launch-chat] .chat-bubble, [data-home-chat] .chat-bubble) .chat-p
 }
 @media (min-width: 1024px) {
   .chat-launch-layout:has(.chat-sidebar) { display: grid; grid-template-columns: 672px 288px; gap: 32px; max-width: 992px; }
+  .chat-sidebar { height: min(40rem, calc(100dvh - 8rem)); min-height: 280px; }
+}
+@media (min-width: 1024px) and (max-width: 1679px) {
   .chat-home-layout:has(.chat-sidebar) { display: grid; grid-template-columns: minmax(0, 1fr) 288px; gap: 32px; align-items: start; }
   .chat-home-layout:has(.chat-sidebar) .home-card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .chat-sidebar { height: min(40rem, calc(100dvh - 8rem)); min-height: 280px; }
+}
+/* On wide desktop screens where 32px gap + 288px chat + 16px breathing room fit
+   in the right margin outside the centered 992px frame (992 + 2*(32+288+16) = 1664px,
+   plus scrollbar headroom), dock the homepage chat just right of the 4-column grid
+   without affecting main. */
+@media (min-width: 1680px) {
+  .chat-home-layout:has(.chat-sidebar) { position: relative; min-height: min(40rem, calc(100dvh - 8rem)); }
+  .chat-home-layout > .chat-sidebar { position: absolute; top: 0; inset-inline-start: calc(100% + 32px); width: 288px; }
 }
 
 @theme {

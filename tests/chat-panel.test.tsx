@@ -12,7 +12,7 @@ import { ChatProvider, useChatRoute } from "@/providers/chat-context";
 const boundary = vi.hoisted(() => ({
   wallet: { status: "connected", address: "wallet-one" as string | null },
   session: { address: "wallet-one" as string | null, status: "authenticated", retry: vi.fn(), invalidate: vi.fn() },
-  fetch: vi.fn(), identity: vi.fn(), moderation: vi.fn(), desktop: true, assetLinks: new Map<string, string>(), pathname: "/SAMPLE", push: vi.fn(),
+  fetch: vi.fn(), identity: vi.fn(), moderation: vi.fn(), desktop: true, wideDesktop: false, assetLinks: new Map<string, string>(), pathname: "/SAMPLE", push: vi.fn(),
 }));
 vi.mock("@/lib/wallet/wallet-context", () => ({ useWallet: () => boundary.wallet }));
 vi.mock("@/providers/session-context", () => ({ useSession: () => boundary.session }));
@@ -50,7 +50,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 beforeEach(() => {
-  vi.resetAllMocks(); Socket.all = []; boundary.desktop = true; boundary.assetLinks = new Map(); boundary.pathname = "/SAMPLE";
+  vi.resetAllMocks(); Socket.all = []; boundary.desktop = true; boundary.wideDesktop = false; boundary.assetLinks = new Map(); boundary.pathname = "/SAMPLE";
   boundary.wallet = { status: "connected", address: "wallet-one" };
   boundary.session = { address: "wallet-one", status: "authenticated", retry: vi.fn(), invalidate: vi.fn() };
   boundary.fetch.mockRejectedValue(new Error("No transport response configured"));
@@ -59,7 +59,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal("fetch", (url: string, options?: RequestInit) => url === "/api/chat/moderation" ? boundary.moderation(url, options) : options?.method === "GET" ? boundary.identity(url, options) : boundary.fetch(url, options));
   vi.stubGlobal("WebSocket", Socket);
-  vi.stubGlobal("matchMedia", () => ({ matches: boundary.desktop, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("1680") ? boundary.wideDesktop : boundary.desktop, addEventListener() {}, removeEventListener() {} }));
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => {
@@ -633,5 +633,38 @@ describe("chat connections and private moderation", () => {
     expect(chatSockets()).toHaveLength(2);
     expect(document.querySelector("aside.chat-sidebar")).toBeTruthy();
     expect(input().value).toBe("draft from home");
+  });
+
+  it("opens homepage chat by default on wide desktop screens (>= 1680px) and respects manual collapse", async () => {
+    boundary.pathname = "/";
+    boundary.desktop = true;
+    boundary.wideDesktop = true;
+    const baseFetch = boundary.fetch.getMockImplementation()!;
+    boundary.fetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/v2/chat/preview")) {
+        return new Response(JSON.stringify({ result: { messages: [], count: 5 } }), { status: 200 });
+      }
+      return baseFetch(input, init);
+    });
+    await act(async () => root.render(
+      <LocaleProvider locale="en" messages={{}}>
+        <ChatProvider>
+          <HomeChatBar />
+        </ChatProvider>
+      </LocaleProvider>,
+    ));
+    await act(() => window.dispatchEvent(new StorageEvent("storage", { key: null })));
+    expect(document.querySelector("aside.chat-sidebar")).toBeTruthy();
+    expect(document.querySelector("[data-home-chat] .chat-bubble")).toBeNull();
+    expect(chatSockets()).toHaveLength(1);
+    await act(() => { newestSocket().open(); newestSocket().frame({ type: "history", messages: [message(1, "margin chat msg")], count: 5 }); });
+    expect(transcript().textContent).toContain("margin chat msg");
+    // Collapsing on wide screens returns to the bottom-right pill without affecting launch-page preference.
+    const first = newestSocket();
+    await click(button("Collapse chat"));
+    expect(first.closed).toBe(true);
+    expect(document.querySelector("aside.chat-sidebar")).toBeNull();
+    expect(document.querySelector("[data-home-chat] .chat-bubble")).toBeTruthy();
+    expect(localStorage.getItem("xcpfun:chat-collapsed:v1")).toBeNull();
   });
 });
