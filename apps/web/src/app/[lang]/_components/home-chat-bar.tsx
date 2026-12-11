@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState } from "react";
 import { ChatContent, ChatPanel } from "@/components/chat-panel";
-import { OpreturnBanner } from "@/components/opreturn-banner";
+import { ChatSiteRing } from "@/components/chat-site-ring";
 import { useT } from "@/lib/i18n/client";
 import { useNumbers } from "@/lib/i18n/numbers";
 import { useChatContext, useChatRoute } from "@/providers/chat-context";
@@ -115,7 +115,7 @@ export function HomeChatBar() {
           }
         />
       </div>
-      <OpreturnBanner variant="compact" />
+      <ChatSiteRing />
     </aside>
   );
 }

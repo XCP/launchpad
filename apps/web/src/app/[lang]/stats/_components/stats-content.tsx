@@ -2,6 +2,7 @@
 
 import { rich } from "@/lib/i18n/rich";
 import { LazyLink } from "@/components/lazy-link";
+import { OpreturnBanner } from "@/components/opreturn-banner";
 import type { fetchCommunities, fetchLaunchStats } from "@/lib/api/launchpad-api";
 import { CommunitiesSection } from "@/app/[lang]/stats/_components/communities";
 import { EcosystemActivity } from "@/app/[lang]/stats/_components/ecosystem-activity";
@@ -67,13 +68,15 @@ export function StatsContent({ height, stats, xcpUsd, xcpUsdHistory, communities
     daysAgo === 0 ? t("today") : t("{n}d ago", { n: daysAgo });
 
   return (
-    <div className="mx-auto max-w-4xl space-y-8">
+    <div className="mx-auto max-w-5xl space-y-8">
       <div>
         <h1 className="text-2xl font-bold">{t("Stats")}</h1>
         <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
           {t("Trading, burns and minting across XCP-69.")}
         </p>
       </div>
+
+      <OpreturnBanner />
 
       <EcosystemActivity stats={stats} />
 

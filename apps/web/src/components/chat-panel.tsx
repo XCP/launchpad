@@ -13,7 +13,7 @@ import { parseChatCommand, resolveChatAuthor } from "@/lib/chat-commands";
 import { parseChatCashtags } from "@/lib/chat-assets";
 import { useChatAssetLinks } from "@/hooks/use-chat-assets";
 import { LazyLink } from "@/components/lazy-link";
-import { OpreturnBanner } from "@/components/opreturn-banner";
+import { ChatSiteRing } from "@/components/chat-site-ring";
 
 const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-purple-500";
 
@@ -34,7 +34,7 @@ export function ChatPanel() {
             <ChatContent {...chat} titleId={titleId}
               close={<button type="button" aria-label={t("Collapse chat")} title={t("Collapse chat")} onClick={() => setCollapsed(true)} className={`flex size-8 items-center justify-center rounded text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 ${FOCUS}`}>×</button>} />
           </div>
-          <OpreturnBanner variant="compact" />
+          <ChatSiteRing />
         </aside>
       ) : desktop ? bubble : (
         <D.Root open={open} onOpenChange={setOpen}>

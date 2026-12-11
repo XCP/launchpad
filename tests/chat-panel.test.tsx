@@ -17,6 +17,7 @@ const boundary = vi.hoisted(() => ({
 vi.mock("@/lib/wallet/wallet-context", () => ({ useWallet: () => boundary.wallet }));
 vi.mock("@/providers/session-context", () => ({ useSession: () => boundary.session }));
 vi.mock("@/hooks/use-chat-assets", () => ({ useChatAssetLinks: () => boundary.assetLinks }));
+vi.mock("@/hooks/use-site-ring", () => ({ useSiteRingOrder: () => null }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ prefetch: vi.fn(), push: boundary.push }), usePathname: () => boundary.pathname }));
 vi.mock("next/link", () => ({ default: ({ prefetch: _prefetch, onNavigate, ...props }: ComponentProps<"a"> & { prefetch?: boolean; onNavigate?: (event: { preventDefault(): void }) => void }) => <a {...props} onClick={(event) => { event.preventDefault(); if (props.target !== "_blank" && !event.ctrlKey && !event.metaKey) onNavigate?.(event); }} /> }));
 
