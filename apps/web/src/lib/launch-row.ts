@@ -184,9 +184,8 @@ export interface LaunchPage {
  * Scheduled is deliberately bounded to one compact preview; it should signal
  * what is coming without pushing the active and graduated markets down-page.
  *
- * 12 and 36 both divide evenly by 2, 3 and 4 — the grid's column counts — so
- * every full section lands on a complete row at each breakpoint. The combined
- * first-page ceiling is 60 rows, lower than the previous 68-row split.
+ * 20 divides evenly by 2 and 4 (five complete rows on desktop), 36 by 2, 3
+ * and 4, and 12 by 2, 3 and 4.
  *
  * It lives here rather than in launch-sections.tsx because it is now a LIMIT
  * as well as a layout: the server renders the first page and the browser
@@ -195,7 +194,7 @@ export interface LaunchPage {
  * has room to grow but not unboundedly.
  */
 export const PER_PAGE: Record<LaunchPhase, number> = {
-  graduated: 12,
+  graduated: 20,
   minting: 36,
   scheduled: 12,
   refunded: 20,

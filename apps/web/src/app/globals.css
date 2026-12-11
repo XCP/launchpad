@@ -26,7 +26,7 @@ body:has([data-launch-chat] .chat-bubble, [data-home-chat] .chat-bubble) .chat-p
    plus scrollbar headroom), dock the homepage chat just right of the 4-column grid
    without affecting main. */
 @media (min-width: 1680px) {
-  .chat-home-layout:has(.chat-sidebar) { position: relative; min-height: 68rem; }
+  .chat-home-layout:has(.chat-sidebar) { position: relative; min-height: 75rem; }
   .chat-home-layout > .chat-sidebar { position: absolute; top: 0; inset-inline-start: calc(100% + 32px); width: 288px; }
 }
 

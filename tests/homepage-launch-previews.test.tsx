@@ -112,7 +112,7 @@ async function settle(assertion: () => void) {
 describe("homepage launch previews", () => {
   it("shows a limited first page and one bottom link with each full total, without pagination or mount reads", async () => {
     await render();
-    expect(sections().map((section) => assets(section).length)).toEqual([12, 36, 12]);
+    expect(sections().map((section) => assets(section).length)).toEqual([20, 36, 12]);
     expect(links().map((link) => link.textContent)).toEqual(["View all(1,234)→", "View all(5,678)→", "View all(9,012)→"]);
     expect(links().map((link) => link.getAttribute("href"))).toEqual([
       "/graduated", "/minting", "/scheduled",
@@ -189,7 +189,7 @@ describe("homepage launch previews", () => {
   it("sorts and slices the complete fallback locally and preserves existing empty-section behavior", async () => {
     const pages = { graduated: page("graduated", 60, 60), minting: page("minting", 60, 60), scheduled: page("scheduled", 60, 60) };
     await render(pages, false);
-    expect(sections().map((section) => assets(section).length)).toEqual([12, 36, 12]);
+    expect(sections().map((section) => assets(section).length)).toEqual([20, 36, 12]);
     await sort(sections()[2]!, "Newest");
     expect(assets(sections()[2]!)[0]).toBe("SCHEDULED59");
     expect(links().every((link) => link.textContent === "View all(60)→")).toBe(true);
