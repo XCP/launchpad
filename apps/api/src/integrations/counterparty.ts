@@ -46,14 +46,107 @@ export function counterpartyApiBase(): string {
   return base;
 }
 
-class CounterpartyHttpError extends Error {
+export class CounterpartyHttpError extends Error {
   constructor(
     readonly status: number,
     path: string,
+    message?: string,
   ) {
-    super(`Counterparty ${path} -> HTTP ${status}`);
+    super(message ?? `Counterparty ${path} -> HTTP ${status}`);
     this.name = "CounterpartyHttpError";
   }
+}
+
+export type CounterpartyProtocolStatus =
+  | "compatible"
+  | "upgrade_pending"
+  | "incompatible"
+  | "unknown"
+  | "stale"
+  | "bypassed";
+
+export type BlockingProtocolStatus = "incompatible" | "unknown";
+
+export interface UpstreamProtocolStatus {
+  status: CounterpartyProtocolStatus;
+  required_version: string | null;
+  observed_at: number;
+}
+
+const PROTOCOL_STATUS_HEADER = "x-counterparty-protocol-status";
+const PROTOCOL_REQUIRED_VERSION_HEADER = "x-counterparty-required-version";
+const KNOWN_PROTOCOL_STATUSES = new Set<string>([
+  "compatible",
+  "upgrade_pending",
+  "incompatible",
+  "unknown",
+  "stale",
+  "bypassed",
+]);
+
+/**
+ * Thrown when Counterparty Core v11.6+ rejects a read with HTTP 503 because
+ * the upstream node's protocol state is `incompatible` or `unknown`
+ * (`protocol_upgrade_required` / `protocol_status_unknown`). Distinguishes a
+ * protocol halt from transient 5xx outages so callers fail fast.
+ */
+export class CounterpartyProtocolError extends CounterpartyHttpError {
+  constructor(
+    path: string,
+    readonly protocolStatus: BlockingProtocolStatus,
+    readonly requiredVersion: string | null,
+  ) {
+    const versionSuffix = requiredVersion ? ` (required ${requiredVersion})` : "";
+    super(
+      503,
+      path,
+      `Counterparty ${path} -> HTTP 503 protocol ${protocolStatus}${versionSuffix}`,
+    );
+    this.name = "CounterpartyProtocolError";
+  }
+}
+
+let upstreamProtocolStatus: UpstreamProtocolStatus | null = null;
+let lastProtocolStateKey: string | null = null;
+
+/** Latest Counterparty Core v11.6+ protocol-compatibility status observed in this isolate. */
+export function getUpstreamProtocolStatus(): UpstreamProtocolStatus | null {
+  return upstreamProtocolStatus ? { ...upstreamProtocolStatus } : null;
+}
+
+function observeProtocolHeaders(
+  res: Response,
+  path: string,
+): { status: CounterpartyProtocolStatus | null; requiredVersion: string | null } {
+  const rawStatus = res.headers?.get(PROTOCOL_STATUS_HEADER)?.trim().toLowerCase();
+  const status =
+    rawStatus && KNOWN_PROTOCOL_STATUSES.has(rawStatus)
+      ? (rawStatus as CounterpartyProtocolStatus)
+      : null;
+  const requiredVersion = res.headers?.get(PROTOCOL_REQUIRED_VERSION_HEADER)?.trim() || null;
+
+  if (status !== null) {
+    upstreamProtocolStatus = {
+      status,
+      required_version: requiredVersion,
+      observed_at: Math.floor(Date.now() / 1000),
+    };
+    const stateKey = `${status}:${requiredVersion ?? ""}`;
+    if (stateKey !== lastProtocolStateKey) {
+      lastProtocolStateKey = stateKey;
+      if (status !== "compatible") {
+        console.warn({
+          event: "counterparty_protocol_status",
+          status,
+          required_version: requiredVersion,
+          http_status: res.status,
+          path: path.split("?")[0],
+        });
+      }
+    }
+  }
+
+  return { status, requiredVersion };
 }
 
 /**
@@ -72,6 +165,14 @@ async function getPublicRead<T>(path: string): Promise<T> {
   }
   const signal = AbortSignal.timeout(PUBLIC_READ_TIMEOUT_MS);
   const res = await fetch(freshCounterpartyUrl(`${base}${path}`), { signal });
+  const protocol = observeProtocolHeaders(res, path);
+  if (
+    res.status === 503 &&
+    (protocol.status === "incompatible" || protocol.status === "unknown")
+  ) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new CounterpartyProtocolError(path, protocol.status, protocol.requiredVersion);
+  }
   if (!res.ok) {
     if (res.status === 429) {
       const now = Date.now();
@@ -101,6 +202,14 @@ async function get<T>(path: string): Promise<T> {
     stage = "fetch";
     const res = await fetch(freshCounterpartyUrl(`${base}${path}`), { signal });
     stage = "body";
+    const protocol = observeProtocolHeaders(res, path);
+    if (
+      res.status === 503 &&
+      (protocol.status === "incompatible" || protocol.status === "unknown")
+    ) {
+      await res.body?.cancel().catch(() => undefined);
+      throw new CounterpartyProtocolError(path, protocol.status, protocol.requiredVersion);
+    }
     if (!res.ok) {
       if (res.status === 429) recordCounterpartyCooldown(res.headers.get("retry-after"));
       // A Worker holds six outbound connections, and a Response whose body is

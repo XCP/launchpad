@@ -24,6 +24,7 @@ import {
   configureCounterpartyApi,
   fetchFairminter,
   fetchMempoolFairmintTargets,
+  getUpstreamProtocolStatus,
 } from "#api/integrations/counterparty";
 
 export { Announcer } from "#api/durable/announcer";
@@ -81,7 +82,16 @@ app.use("*", async (c, next) => {
 });
 
 app.get("/", (c) => c.text("launchpad-api ok"));
-app.get("/health", (c) => c.text("ok"));
+app.get("/health", (c) =>
+  c.json(
+    {
+      status: "ok",
+      upstream_protocol: getUpstreamProtocolStatus(),
+    },
+    200,
+    { "cache-control": "no-store" },
+  ),
+);
 app.route("/", launchesRoute);
 app.route("/", chatRoute);
 app.route("/", fxRoute);
