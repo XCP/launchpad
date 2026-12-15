@@ -90,10 +90,65 @@ function canonicalCachedApiUrl(url) {
   return null;
 }
 
+const EDGE_HTML_MAX_TTL = 300;
+const EDGE_HTML_MIN_TTL = 15;
+const EDGE_HTML_CACHE_ORIGIN = "https://xcp.fun";
+
+function parseSMaxAge(cacheControl) {
+  if (!cacheControl) return 0;
+  const lower = cacheControl.toLowerCase();
+  if (lower.includes("no-store") || lower.includes("private") || lower.includes("no-cache")) return 0;
+  const match = /(?:^|,\s*)s-maxage=(\d+)/i.exec(cacheControl);
+  return match ? Number(match[1]) : 0;
+}
+
+function isCacheableDocumentRequest(request, url) {
+  const method = request.method.toUpperCase();
+  if (method !== "GET" && method !== "HEAD") return false;
+  const pathname = url.pathname;
+  if (
+    pathname.startsWith("/_next/") ||
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/.well-known/") ||
+    pathname.startsWith("/wallet-app/") ||
+    pathname.startsWith("/j/") ||
+    pathname.startsWith("/i/")
+  ) {
+    return false;
+  }
+  if (url.searchParams.has("_rsc")) return false;
+  const headers = request.headers;
+  if (
+    headers.has("cookie") ||
+    headers.has("authorization") ||
+    headers.has("rsc") ||
+    headers.has("next-router-prefetch") ||
+    headers.has("next-router-segment-prefetch") ||
+    headers.has("next-action") ||
+    headers.has("x-prerender-revalidate") ||
+    headers.has("x-nextjs-prerender")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function edgeHtmlCacheKey(url) {
+  const canonical = new URL(url.pathname, EDGE_HTML_CACHE_ORIGIN);
+  if (url.search) {
+    const entries = [...url.searchParams.entries()].sort(([a], [b]) => a.localeCompare(b));
+    for (const [k, v] of entries) canonical.searchParams.append(k, v);
+  }
+  canonical.searchParams.set("__edge_html", "1");
+  return new Request(canonical.toString(), { method: "GET" });
+}
+
 /**
- * Wrap the OpenNext Worker handler with the edge probe short-circuit and
+ * Wrap the OpenNext Worker handler with the edge probe short-circuit,
  * canonical `caches.default` caching for read-only JSON `/api/*` endpoints
- * (`/api/price`, `/api/btc-history`, `/api/xcp-history`, `/api/xcp-dispensers`).
+ * (`/api/price`, `/api/btc-history`, `/api/xcp-history`, `/api/xcp-dispensers`),
+ * and anonymous public HTML caching via `caches.default`.
  */
 export function wrapWorkerHandler(handler) {
   return {
@@ -137,6 +192,47 @@ export function wrapWorkerHandler(handler) {
           if (method === "HEAD") {
             await response.body?.cancel().catch(() => undefined);
             return new Response(null, { status: response.status, headers: response.headers });
+          }
+          return response;
+        }
+
+        const cache = typeof caches !== "undefined" ? caches.default : null;
+        const htmlKey = cache && url && isCacheableDocumentRequest(request, url) ? edgeHtmlCacheKey(url) : null;
+        if (htmlKey) {
+          const hit = await cache.match(htmlKey).catch(() => undefined);
+          if (hit) {
+            const headers = new Headers(hit.headers);
+            headers.set("x-edge-html-cache", "HIT");
+            if (!headers.has("vary")) {
+              headers.set("vary", "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch");
+            }
+            if (method === "HEAD") {
+              await hit.body?.cancel().catch(() => undefined);
+              return new Response(null, { status: hit.status, headers });
+            }
+            return new Response(hit.body, { status: hit.status, headers });
+          }
+
+          const response = await handler.fetch(request, env, ctx);
+          if (
+            method === "GET" &&
+            response.status === 200 &&
+            !response.headers.has("set-cookie") &&
+            response.headers.get("x-nextjs-cache") !== "STALE"
+          ) {
+            const sMaxAge = parseSMaxAge(response.headers.get("cache-control"));
+            const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
+            if (sMaxAge >= EDGE_HTML_MIN_TTL && contentType.includes("text/html")) {
+              const ttl = Math.min(sMaxAge, EDGE_HTML_MAX_TTL);
+              const storedHeaders = new Headers(response.headers);
+              storedHeaders.set("cache-control", `public, max-age=${ttl}`);
+              storedHeaders.delete("vary");
+              const stored = new Response(response.clone().body, {
+                status: response.status,
+                headers: storedHeaders,
+              });
+              ctx.waitUntil(cache.put(htmlKey, stored).catch(() => undefined));
+            }
           }
           return response;
         }
