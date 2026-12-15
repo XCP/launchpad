@@ -38,7 +38,7 @@ enabled = true
 head_sampling_rate = 0.05
 
 [observability.traces]
-enabled = true
+enabled = false
 head_sampling_rate = 0.01
 
 [assets]
