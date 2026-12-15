@@ -202,6 +202,10 @@ export function wrapWorkerHandler(handler) {
           const hit = await cache.match(htmlKey).catch(() => undefined);
           if (hit) {
             const headers = new Headers(hit.headers);
+            const origCc = headers.get("x-edge-orig-cc");
+            headers.delete("x-edge-orig-cc");
+            if (origCc) headers.set("cache-control", origCc);
+            else headers.set("cache-control", "public, max-age=0, must-revalidate");
             headers.set("x-edge-html-cache", "HIT");
             if (!headers.has("vary")) {
               headers.set("vary", "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch");
@@ -225,6 +229,8 @@ export function wrapWorkerHandler(handler) {
             if (sMaxAge >= EDGE_HTML_MIN_TTL && contentType.includes("text/html")) {
               const ttl = Math.min(sMaxAge, EDGE_HTML_MAX_TTL);
               const storedHeaders = new Headers(response.headers);
+              const origCc = response.headers.get("cache-control");
+              if (origCc) storedHeaders.set("x-edge-orig-cc", origCc);
               storedHeaders.set("cache-control", `public, max-age=${ttl}`);
               storedHeaders.delete("vary");
               const stored = new Response(response.clone().body, {
