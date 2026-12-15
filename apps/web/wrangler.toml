@@ -33,6 +33,14 @@ CHAT_ADMIN_ADDRESSES = "19QWXpMXeLkoEKEJv2xo9rn8wkPCyxACSX"
 enabled = true
 head_sampling_rate = 0.05
 
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.05
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.01
+
 [assets]
 directory = ".open-next/assets"
 binding = "ASSETS"

@@ -25,6 +25,14 @@ routes = [
 enabled = true
 head_sampling_rate = 0.05
 
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.05
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.01
+
 # The announce channel. The id of a public channel is public — it is in the
 # t.me link — so it belongs here where it can be read and changed, rather than
 # in a secret nobody can inspect. The BOT TOKEN is the secret, and is set with
