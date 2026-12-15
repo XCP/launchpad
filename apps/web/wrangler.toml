@@ -31,7 +31,15 @@ CHAT_ADMIN_ADDRESSES = "19QWXpMXeLkoEKEJv2xo9rn8wkPCyxACSX"
 # becomes the problem, turn this down — do not turn observability off.
 [observability]
 enabled = true
-head_sampling_rate = 1
+head_sampling_rate = 0.05
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.05
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 0.01
 
 [assets]
 directory = ".open-next/assets"
@@ -87,7 +95,7 @@ database_id = "b93ee0d6-a291-4d80-9fac-1dd4dc0c3cbe"
 [[r2_buckets]]
 binding = "NEXT_INC_CACHE_R2_BUCKET"
 bucket_name = "launchpad-inc-cache"
-# LIFECYCLE: objects expire after 30 days, set 2026-08-17 via
+# LIFECYCLE: objects expire after 7 days (tightened from 30d).
 #   wrangler r2 bucket lifecycle add <bucket> expire-stale-isr "" --expire-days 30
 # Recorded here because it is NOT in code and nothing else would reveal it.
 # OpenNext only ever WRITES to this bucket -- there is no eviction, so one

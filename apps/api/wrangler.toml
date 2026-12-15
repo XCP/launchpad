@@ -23,6 +23,15 @@ routes = [
 
 [observability]
 enabled = true
+head_sampling_rate = 0.05
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.05
+
+[observability.traces]
+enabled = false
+head_sampling_rate = 0.01
 
 # The announce channel. The id of a public channel is public — it is in the
 # t.me link — so it belongs here where it can be read and changed, rather than
