@@ -1,5 +1,7 @@
+import { Children, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import LaunchPage, { generateMetadata } from "@/app/[lang]/[asset]/page";
+import { LaunchView } from "@/app/[lang]/[asset]/_components/launch-view";
 import { fetchAssetLaunch, fetchLaunchOriginal } from "@/lib/api/asset-launch";
 import { isXcp69, windowIsExact } from "@/lib/xcp69";
 
@@ -42,6 +44,17 @@ let indexError: boolean;
 const network = vi.fn();
 const params = () => Promise.resolve({ lang: "en", asset: "EVOLVEDPEPE" });
 
+/** The props the page hands to its one LaunchView, which sits beside the toolbar. */
+async function launchViewProps(): Promise<ComponentProps<typeof LaunchView>> {
+  const page: ReactElement<{ children?: ReactNode }> = await LaunchPage({ params: params() });
+  const views = Children.toArray(page.props.children).filter(
+    (child): child is ReactElement<ComponentProps<typeof LaunchView>> =>
+      isValidElement(child) && child.type === LaunchView,
+  );
+  expect(views).toHaveLength(1);
+  return views[0].props;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   indexedRow = row(); indexError = false;
@@ -66,10 +79,10 @@ afterEach(() => vi.unstubAllGlobals());
 describe("EVOLVEDPEPE indexed fairminter hot path", () => {
   it("renders a closed page and metadata with zero fairminter/creation reads when indexed creation evidence is complete", async () => {
     indexedRow!.status = "closed"; indexedRow!.phase = "refunded";
-    const page = await LaunchPage({ params: params() });
+    const view = await launchViewProps();
     const metadata = await generateMetadata({ params: params() });
-    expect(page.props).toMatchObject({ asset: "EVOLVEDPEPE", phase: "refunded", conforming: true });
-    expect(page.props.fm.earned_quantity).toBe("12300000000000");
+    expect(view).toMatchObject({ asset: "EVOLVEDPEPE", phase: "refunded", conforming: true });
+    expect(view.fm.earned_quantity).toBe("12300000000000");
     expect(metadata.description).toBe("EvolvedPepe creator prose");
     expect(boundary.fairminters).not.toHaveBeenCalled();
     expect(boundary.original).not.toHaveBeenCalled();
@@ -80,10 +93,10 @@ describe("EVOLVEDPEPE indexed fairminter hot path", () => {
   it("immediately renders a closed node status even while the index still says open", async () => {
     const fm = (await fetchAssetLaunch("EVOLVEDPEPE")).fm!;
     boundary.fairminters.mockResolvedValue([{ ...fm, status: "closed", soft_cap_deadline_block: 965_900 }]);
-    const page = await LaunchPage({ params: params() });
-    expect(page.props).toMatchObject({ phase: "refunded", conforming: true });
-    expect(page.props.fm.status).toBe("closed");
-    expect(page.props.fm.soft_cap_deadline_block).toBe(965_900);
+    const view = await launchViewProps();
+    expect(view).toMatchObject({ phase: "refunded", conforming: true });
+    expect(view.fm.status).toBe("closed");
+    expect(view.fm.soft_cap_deadline_block).toBe(965_900);
     expect(boundary.fairminters).toHaveBeenCalledExactlyOnceWith("EVOLVEDPEPE");
     expect(boundary.original).not.toHaveBeenCalled();
   });
@@ -92,8 +105,8 @@ describe("EVOLVEDPEPE indexed fairminter hot path", () => {
     indexedRow!.status = "pending";
     const fm = (await fetchAssetLaunch("EVOLVEDPEPE")).fm!;
     boundary.fairminters.mockResolvedValue([{ ...fm, status: "open", block_index: fm.start_block }]);
-    const page = await LaunchPage({ params: params() });
-    expect(page.props).toMatchObject({ phase: "minting", conforming: true });
+    const view = await launchViewProps();
+    expect(view).toMatchObject({ phase: "minting", conforming: true });
     expect(boundary.fairminters).toHaveBeenCalledExactlyOnceWith("EVOLVEDPEPE");
   });
 
@@ -198,8 +211,8 @@ describe("EVOLVEDPEPE indexed fairminter hot path", () => {
   it("keeps a newly broadcast launch distinct from a missing or failed read", async () => {
     const fm = (await fetchAssetLaunch("EVOLVEDPEPE")).fm;
     indexedRow = null; boundary.mempool.mockResolvedValue(fm);
-    const page = await LaunchPage({ params: params() });
-    expect(page.props.fm.confirmed).toBe(false);
+    const view = await launchViewProps();
+    expect(view.fm.confirmed).toBe(false);
     expect(boundary.mempool).toHaveBeenCalledExactlyOnceWith("EVOLVEDPEPE");
     expect(boundary.mints).not.toHaveBeenCalled();
     boundary.mempool.mockClear(); indexError = true;
