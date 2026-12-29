@@ -11,6 +11,7 @@ import { fetchAddressUtxos } from "@/lib/esplora";
 import { shortAddress } from "@/lib/format";
 import { trackTx } from "@/lib/analytics";
 import {
+  type ComposedTransaction,
   fetchFeeRate,
   addressScriptPubKey,
   ownTransactionOutputs,
@@ -22,6 +23,8 @@ import {
   relayingFetch,
   serializeComposeParams,
   serializeFeeRate,
+  signComposedTransaction,
+  type TransactionSigner,
   WalletSdkError,
   withAddressTransactionLock,
 } from "@xcp/wallet-sdk";
@@ -72,6 +75,8 @@ export type LegStatus =
 export interface Leg extends PlannedLeg {
   status: LegStatus;
   rawHex: string | null;
+  /** Core's PSBT for `rawHex`, for a wallet that cannot sign raw transactions (Horizon, Trezor). */
+  psbt: string | null;
   txid: string | null;
   error: string | null;
   /** Disjoint UTXO assigned at plan time (txid:vout); absent for chained legs. */
@@ -119,9 +124,9 @@ function validateDispenseTransaction(raw: string, address: string, leg: PlannedL
 }
 
 /** Verify both Core's payment and the wallet's returned envelope before broadcast. */
-export async function signDispenseLeg(raw: string, address: string, leg: PlannedLeg, sign: (raw: string) => Promise<string>): Promise<string> {
-  const expected = validateDispenseTransaction(raw, address, leg);
-  const signed = await sign(raw);
+export async function signDispenseLeg(composed: ComposedTransaction, address: string, leg: PlannedLeg, signer: TransactionSigner): Promise<string> {
+  const expected = validateDispenseTransaction(composed.hex, address, leg);
+  const signed = await signComposedTransaction(signer, address, composed);
   assertSameTransaction(expected, readTransaction(signed));
   return signed;
 }
@@ -150,7 +155,7 @@ export async function composeLeg(
   feeRate: number,
   opts: { inputsSet?: string; excludeUtxos?: string[]; allowUnconfirmed?: boolean },
   t: T,
-): Promise<string> {
+): Promise<ComposedTransaction> {
   const qp = serializeComposeParams("dispense", {
     dispenser: leg.dispenser.source,
     quantity: paymentForLeg(leg),
@@ -177,7 +182,7 @@ export async function composeLeg(
   if (data.result.psbt) {
     assertSameTransaction(transaction, readPsbt(data.result.psbt));
   }
-  return raw;
+  return { hex: raw, psbt: data.result.psbt ?? null };
 }
 
 /** Live re-check of one dispenser right before composing its leg. Returns
@@ -220,7 +225,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  *  without a revenue figure. */
 export function useDispenseRouter(btcUsd?: number | null) {
   const t = useT();
-  const { address, signTransaction, broadcastTransaction } = useWallet();
+  const { address, signTransaction, signPsbt, broadcastTransaction } = useWallet();
   const currentAddress = useRef(address);
   useEffect(() => { currentAddress.current = address; }, [address]);
   const planAddress = useRef<string | null>(null);
@@ -274,6 +279,7 @@ export function useDispenseRouter(btcUsd?: number | null) {
             ...leg,
             utxoAssigned: leg.status === "done" ? leg.utxoAssigned : undefined,
             rawHex: leg.status === "done" ? leg.rawHex : null,
+            psbt: leg.status === "done" ? leg.psbt : null,
           }));
           sync();
         }
@@ -291,14 +297,14 @@ export function useDispenseRouter(btcUsd?: number | null) {
             if (stale) throw new Error(t("Skipped: {reason}", { reason: stale }));
             // Compose (unless retrying an already-composed hex — same hex
             // re-sign is deduped by the wallet, so reuse it).
-            let rawHex = leg.rawHex;
+            let { rawHex, psbt } = leg;
             if (!rawHex) {
               patch(i, { status: "composing", error: null });
               const chainedInputs =
                 chainModeRef.current && !leg.utxoAssigned
                   ? pendingChangeInputs(address)
                   : [];
-              rawHex = await composeLeg(address, leg, feeRateRef.current, {
+              const composed = await composeLeg(address, leg, feeRateRef.current, {
                 inputsSet: leg.utxoAssigned ?? (chainedInputs.join(",") || undefined),
                 excludeUtxos:
                   chainModeRef.current && !leg.utxoAssigned
@@ -308,14 +314,20 @@ export function useDispenseRouter(btcUsd?: number | null) {
                   chainModeRef.current && !leg.utxoAssigned && i > 0
                 ),
               }, t);
-              patch(i, { rawHex });
+              rawHex = composed.hex;
+              psbt = composed.psbt ?? null;
+              patch(i, { rawHex, psbt });
             }
 
             const inputs = parseTxInputs(rawHex);
 
             patch(i, { status: "signing", error: null });
             if (currentAddress.current !== address) throw new WalletSdkError("invalid_argument", "Wallet address changed before signing");
-            const signedHex = await signDispenseLeg(rawHex, address, leg, signTransaction);
+            const signedHex = await signDispenseLeg({ hex: rawHex, psbt }, address, leg, {
+              get address() { return currentAddress.current; },
+              signTransaction,
+              signPsbt,
+            });
             // A wallet popup can stay open for minutes; re-check before the
             // irreversible BTC broadcast, then preserve the exact signed bytes.
             const moved = await preflightLeg(leg, t);
@@ -378,6 +390,7 @@ export function useDispenseRouter(btcUsd?: number | null) {
       ...p,
       status: "pending" as const,
       rawHex: null,
+      psbt: null,
       txid: null,
       error: null,
       utxoAssigned: undefined,

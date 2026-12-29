@@ -65,7 +65,7 @@ describe("Buy XCP compose", () => {
       t,
     );
 
-    expect(result).toBe(raw());
+    expect(result).toEqual({ hex: raw(), psbt: null });
     expect(calls[0]).toContain(`${COUNTERPARTY_API_BASE}/addresses/${SOURCE}`);
     expect(calls[1]).toContain(`/api/cp/v2/addresses/${SOURCE}`);
   });
@@ -118,11 +118,12 @@ describe("Buy XCP compose", () => {
 
   it("allows signature bytes but refuses changed wallet outputs and sequences", async () => {
     const { signDispenseLeg } = await import("@/app/[lang]/dispense/_lib/use-dispense-router");
+    const signer = (result: string) => ({ address: SOURCE, signTransaction: async () => result });
     const signed = transaction(); signed.updateInput(0, { finalScriptSig: new Uint8Array([0x01, 0x01]) });
-    await expect(signDispenseLeg(raw(), SOURCE, leg, async () => raw(signed))).resolves.toBe(raw(signed));
-    await expect(signDispenseLeg(raw(), SOURCE, leg, async () => raw(transaction(1001n)))).rejects.toMatchObject({ code: "transaction_mismatch" });
+    await expect(signDispenseLeg({ hex: raw() }, SOURCE, leg, signer(raw(signed)))).resolves.toBe(raw(signed));
+    await expect(signDispenseLeg({ hex: raw() }, SOURCE, leg, signer(raw(transaction(1001n))))).rejects.toMatchObject({ code: "transaction_mismatch" });
     const altered = transaction(); altered.updateInput(0, { sequence: 0 });
-    await expect(signDispenseLeg(raw(), SOURCE, leg, async () => raw(altered))).rejects.toMatchObject({ code: "transaction_mismatch" });
+    await expect(signDispenseLeg({ hex: raw() }, SOURCE, leg, signer(raw(altered)))).rejects.toMatchObject({ code: "transaction_mismatch" });
   });
 
   it.each([

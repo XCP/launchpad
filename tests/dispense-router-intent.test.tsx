@@ -1,16 +1,17 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { hex } from "@scure/base";
-import { Transaction } from "@scure/btc-signer";
-import { addressScriptPubKey, invalidatePending, readPending } from "@xcp/wallet-sdk";
+import { secp256k1 } from "@noble/curves/secp256k1";
+import { base64, hex } from "@scure/base";
+import { p2wpkh, Transaction } from "@scure/btc-signer";
+import { addressScriptPubKey, invalidatePending, readPending, WalletSdkError } from "@xcp/wallet-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDispenseRouter } from "../apps/web/src/app/[lang]/dispense/_lib/use-dispense-router";
 
 const SOURCE = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
 const DESTINATION = "1BoatSLRHtKNngkdXEeobR76b53LETtpyT";
 const boundary = vi.hoisted(() => ({
-  sign: vi.fn(), broadcast: vi.fn(), upstream: vi.fn(), utxos: vi.fn(),
+  sign: vi.fn(), signPsbt: vi.fn(), broadcast: vi.fn(), upstream: vi.fn(), utxos: vi.fn(),
   address: "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
 }));
 vi.mock("@xcp/wallet-sdk", async original => ({
@@ -21,7 +22,7 @@ vi.mock("@xcp/wallet-sdk", async original => ({
 vi.mock("@/lib/esplora", () => ({ fetchAddressUtxos: boundary.utxos }));
 vi.mock("@/lib/analytics", () => ({ trackTx: vi.fn() }));
 vi.mock("@/lib/wallet/wallet-context", () => ({ useWallet: () => ({
-  address: boundary.address, signTransaction: boundary.sign, broadcastTransaction: boundary.broadcast,
+  address: boundary.address, signTransaction: boundary.sign, signPsbt: boundary.signPsbt, broadcastTransaction: boundary.broadcast,
 }) }));
 
 const leg = { units: 1, btcSats: 1000, dispenser: {
@@ -97,6 +98,43 @@ describe("actual dispenser router signing and retry boundary", () => {
     await act(async () => { resolve(raw()); await pending; });
     expect(boundary.broadcast).not.toHaveBeenCalled();
     expect(router.legs[0]?.error).toContain("Wallet address changed");
+  });
+
+  it("buys with a wallet that signs PSBTs only, and retries with the same transaction", async () => {
+    const key = new Uint8Array(32).fill(9);
+    const own = p2wpkh(secp256k1.getPublicKey(key, true));
+    const parent = new Transaction({ allowUnknownInputs: true });
+    parent.addOutput({ amount: 10_000n, script: own.script });
+    parent.addInput({ txid: "22".repeat(32), index: 0, finalScriptSig: hex.decode("51") });
+    const payment = new Transaction({ allowUnknownInputs: true });
+    payment.addInput({ txid: parent.id, index: 0 });
+    payment.addOutput({ amount: 1000n, script: hex.decode(addressScriptPubKey(DESTINATION)) });
+    payment.addOutput({ amount: 8000n, script: own.script });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ result: { txid: parent.id, hex: parent.hex, vout: [] } })));
+    boundary.upstream.mockImplementation(async (url: string) => url.includes("/compose/")
+      ? Response.json({ result: { rawtransaction: hex.encode(payment.unsignedTx), psbt: base64.encode(payment.toPSBT()) } })
+      : Response.json({ result: [live] }));
+    boundary.sign.mockRejectedValue(new WalletSdkError("unsupported_method", "The active wallet signs PSBTs only"));
+    boundary.signPsbt.mockRejectedValueOnce(new WalletSdkError("user_rejected", "User rejected"));
+    boundary.signPsbt.mockImplementation(async (psbt: string) => {
+      const tx = Transaction.fromPSBT(hex.decode(psbt)); tx.sign(key); return hex.encode(tx.toPSBT());
+    });
+    boundary.address = own.address!;
+    await act(() => root.render(<Harness />));
+
+    await act(async () => { await router.start([leg], 0.1); });
+    expect(router.phase).toBe("partial");
+    expect(boundary.broadcast).not.toHaveBeenCalled();
+    await act(async () => { router.retry(0); });
+    await vi.waitFor(() => expect(boundary.broadcast).toHaveBeenCalledTimes(1));
+
+    expect(boundary.signPsbt.mock.calls[1]).toEqual(boundary.signPsbt.mock.calls[0]);
+    expect(boundary.signPsbt.mock.calls[1]!.slice(1)).toEqual([{ [own.address!]: [0] }, [1]]);
+    expect(boundary.upstream.mock.calls.filter(([url]) => url.includes("/compose/"))).toHaveLength(1);
+    const sent = Transaction.fromRaw(hex.decode(boundary.broadcast.mock.calls[0]![0]), { allowUnknownInputs: true });
+    expect(sent.id).toBe(payment.id);
+    expect(sent.getInput(0).finalScriptWitness).toHaveLength(2);
+    vi.unstubAllGlobals();
   });
 
   it("completes the unchanged reviewed payment and registers it once", async () => {
