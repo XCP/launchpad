@@ -12,6 +12,8 @@ compatibility_flags = ["nodejs_compat"]
 # Addresses are public configuration; this is independent of private secrets.
 [vars]
 CHAT_ADMIN_ADDRESSES = "19QWXpMXeLkoEKEJv2xo9rn8wkPCyxACSX"
+# Our other sites whose visitors may post to the same room. Exact origins, comma-separated.
+CHAT_REMOTE_ORIGINS = "https://xcpdex.com,https://www.xcpdex.com"
 # NOTE: the xcp.fun zone lives in a DIFFERENT Cloudflare account than this
 # worker, so routes cannot attach from here (error 10083). Until the account
 # question is settled, the zone-side fix is a tiny proxy worker in the
