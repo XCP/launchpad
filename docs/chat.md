@@ -77,6 +77,13 @@ also accepted, so a reader can click a name then type the command. A name
 must resolve to a unique recently seen or locally muted author. An unknown or
 ambiguous name does not hide anyone. Reader mutes do not remove public history.
 
+## Posting from our other sites
+
+A page on a site listed in `CHAT_REMOTE_ORIGINS` can post to the same room through `POST /api/chat/remote`.
+It sends the wallet proof signed for its own origin and gets back a seven-day token, which works for chat
+from that origin only and is never an xcp.fun session. Names, limits, holder-only mode and bans are the ones
+above. Moderation stays on xcp.fun. Leave the variable empty to turn this off.
+
 ## Moderation
 
 `CHAT_ADMIN_ADDRESSES` in the web Worker's configuration is an exact comma-separated
