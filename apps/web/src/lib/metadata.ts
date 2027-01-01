@@ -24,6 +24,7 @@ interface R2ObjectMeta {
    *  against the old one. */
   etag?: string;
   httpMetadata?: { contentType?: string };
+  customMetadata?: Record<string, string>;
 }
 interface R2Object extends R2ObjectMeta {
   body: ReadableStream;
@@ -38,7 +39,7 @@ export interface R2Bucket {
   put(
     key: string,
     value: ArrayBuffer | string,
-    options?: { httpMetadata?: { contentType?: string } },
+    options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> },
   ): Promise<unknown>;
 }
 

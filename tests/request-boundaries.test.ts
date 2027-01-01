@@ -76,6 +76,36 @@ describe("upload and session request boundaries", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it("lets only the first writer rewrite a name once its launch is broadcast", async () => {
+    const stored = new Map<string, { customMetadata?: Record<string, string> }>();
+    const bucket = { put: vi.fn(async (key: string, _: unknown, options: object) => { stored.set(key, options); }), head: async (key: string) => stored.get(key) ?? null };
+    vi.mocked(getMetadataBucket).mockResolvedValue(bucket as unknown as Awaited<ReturnType<typeof getMetadataBucket>>);
+    let mempool = () => Response.json({ result: [] as unknown[] });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => url.includes("/mempool/") ? mempool() : Response.json({ result: [] })));
+    const write = (writeKey?: string) => {
+      const form = new FormData();
+      form.set("asset", "TOKEN");
+      form.set("image", new File([new Uint8Array(8)], "art.png", { type: "image/png" }));
+      if (writeKey) form.set("write_key", writeKey);
+      return upload(request(form));
+    };
+    await write();
+    const { write_key: key } = await (await write()).json() as { write_key: string };
+
+    mempool = () => Response.json({ result: [{ params: { asset: "TOKEN" } }] });
+    bucket.put.mockClear();
+    expect((await write()).status).toBe(409);
+    expect((await write(crypto.randomUUID())).status).toBe(409);
+    expect(bucket.put).not.toHaveBeenCalled();
+    expect((await write(key)).status).toBe(200);
+
+    mempool = () => new Response(null, { status: 503 });
+    expect((await write()).status).toBe(503);
+    expect((await write(key)).status).toBe(200);
+    stored.clear();
+    expect((await write()).status).toBe(200);
+  });
+
   it("refuses oversized proof JSON before cryptographic verification", async () => {
     const f = oversized(64 * 1024 + 1);
     const res = await session(request(f.stream));
