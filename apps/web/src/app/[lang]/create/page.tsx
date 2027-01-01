@@ -428,13 +428,13 @@ export default function CreatePage() {
         });
         // Second pass, now that the reveal exists: the inscription id is
         // <reveal txid>i0, and the JSON written in step 1 could not have
-        // known it. Still inside the freely-rewritable window — the
-        // fairminter is in the mempool, not confirmed — so this takes the
-        // same path the first write did. Best-effort: the launch is already
-        // broadcast and irreversible, and an owner edit derives the same
+        // known it. The fairminter is in the mempool by now, so the
+        // route takes this only with the key the first write returned.
+        // Best-effort: the launch is already broadcast and irreversible, and an owner edit derives the same
         // record from the chain later, so a failure here is not worth
         // showing an error over a launch that succeeded.
         try {
+          form.set("write_key", upload.write_key);
           form.set("inscription_txid", revealTxid);
           await fetch("/api/launches", { method: "POST", body: form });
         } catch {

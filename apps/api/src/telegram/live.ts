@@ -169,7 +169,7 @@ export async function queueAnnouncements(
 }
 
 export async function announceLive(env: Env, height: number): Promise<LiveResult> {
-  if (!(await isLive(env.DB))) return { announced: 0, queued: 0 };
+  const live = await isLive(env.DB);
 
   const items: AnnouncementItem[] = [];
   const staleKeys: string[] = [];
@@ -184,6 +184,12 @@ export async function announceLive(env: Env, height: number): Promise<LiveResult
     });
     return { announcements: [], nextCursor: null, nextDestructionCursor: null, seeded: false, rescanFrom: null };
   });
+  // The scan also keeps the burned supply, which is a chain fact whether or
+  // not anybody is being told about it.
+  if (!live) {
+    await advanceBurnCursor(env.DB, burnScan.nextCursor, burnScan.nextDestructionCursor, burnScan.rescanFrom);
+    return { announced: 0, queued: 0 };
+  }
   for (const burn of burnScan.announcements) {
     if (isStaleBackfillTx(height, burn.block)) {
       staleKeys.push(burn.key);

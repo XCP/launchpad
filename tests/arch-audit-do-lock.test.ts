@@ -158,6 +158,23 @@ describe("Announcer overflow and drain semantics", () => {
 });
 
 describe("withLock lease ownership", () => {
+  it("keeps the lease for as long as the work runs", async () => {
+    const database = apiReplayDb();
+    vi.useFakeTimers({ now: 1_700_000_000_000 });
+    try {
+      let finish!: () => void;
+      const slow = withLock(database.db, 110, () => new Promise<void>((resolve) => { finish = resolve; }));
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(await withLock(database.db, 110, async () => undefined)).toBe(false);
+      finish();
+      expect(await slow).toBe(true);
+      expect(await withLock(database.db, 110, async () => undefined)).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      database.raw.close();
+    }
+  });
+
   it("does not allow an overrunning tick to release a successor's lease", async () => {
     const database = apiReplayDb();
     try {

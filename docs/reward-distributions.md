@@ -32,7 +32,8 @@ The intended first distribution is mints 1–1,000. A frozen batch records its
 first and last programme mint numbers, the exact cutoff transaction, every
 included mint tx, each address's aggregate entitlement, and a SHA-256 of the
 canonical manifest. `reward_batch_mints.mint_tx_hash` is globally unique, so a
-mint cannot be included in two batches.
+mint cannot be included in two batches. `scripts/reward-batch.mjs` starts after
+the last recorded mint, so record each batch before building the next.
 
 ## Safe payout sequence
 

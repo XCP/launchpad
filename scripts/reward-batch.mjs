@@ -3,8 +3,9 @@
  * Build the payout manifest for a MINTS reward batch.
  *
  * Reads the first N eligible mints from D1 in the programme's canonical order,
- * sums them per address, and writes the two CSVs the send actually needs plus
- * a manifest to freeze against.
+ * leaves out the ones a recorded batch already paid, sums the rest per address,
+ * and writes the two CSVs the send actually needs plus a manifest to freeze
+ * against.
  *
  * Read-only. Nothing here writes to D1 or broadcasts anything — the operator
  * sends by hand from the wallet extension, and the payouts are recorded
@@ -21,6 +22,10 @@
  * 971,699 or later), everyone fits in the MPMA and manual.csv is empty. See
  * scripts/lib/mpma.mjs. The chain tip is read from the Counterparty API
  * (COUNTERPARTY_API_BASE, or the public node) unless --height gives it.
+ *
+ * --cutoff is a programme mint number, not a count: with 1 to 4,000 paid,
+ * --cutoff 5000 builds the batch for 4,001 to 5,000. Record a batch before
+ * building the next one. A batch that was sent but not recorded looks unpaid.
  *
  * SIX CONFIRMATIONS
  *
@@ -41,6 +46,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mpmaCapable } from "./lib/mpma.mjs";
+import { nextBatch, PAID_MINTS_SQL } from "./lib/reward-batches.mjs";
 import { eligibleMintsSql, REWARD_CONFIRMATIONS, settledThrough } from "./lib/reward-eligibility.mjs";
 
 /** Raw divisible MINTS per eligible mint. Mirrors REWARD_PER_MINT_RAW in
@@ -106,15 +112,17 @@ async function chainTip() {
 
 const tip = await chainTip();
 const settled = settledThrough(tip);
-const mints = query(eligibleMintsSql(cutoff, tip));
-if (mints.length < cutoff) {
+const eligible = query(eligibleMintsSql(cutoff, tip));
+if (eligible.length < cutoff) {
   console.error(
-    `Only ${mints.length} eligible mints are ${REWARD_CONFIRMATIONS} confirmations deep ` +
+    `Only ${eligible.length} eligible mints are ${REWARD_CONFIRMATIONS} confirmations deep ` +
       `(block ${settled} or older at tip ${tip}); asked for ${cutoff}. ` +
       `Re-run when mint #${cutoff} is that deep.`,
   );
   process.exit(2);
 }
+const { first, mints } = nextBatch(eligible, query(PAID_MINTS_SQL).map((m) => m.mint_tx_hash));
+console.log(`mints ${first} to ${cutoff}`);
 
 const byAddress = new Map();
 for (const m of mints) {
@@ -150,7 +158,7 @@ const total = payouts.reduce((sum, p) => sum + BigInt(p.quantity), 0n);
 const manifest = {
   asset: ASSET,
   reward_per_mint: REWARD_PER_MINT_RAW.toString(),
-  first_mint_number: 1,
+  first_mint_number: first,
   cutoff_mint_number: cutoff,
   cutoff_block: last.block_index,
   cutoff_tx_index: last.tx_index,

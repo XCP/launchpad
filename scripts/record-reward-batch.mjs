@@ -28,6 +28,7 @@
 import { execSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { BATCH_TRANSACTIONS_SQL, PAID_MINTS_SQL, paymentsByAddress } from "./lib/reward-batches.mjs";
 
 const CP = "https://api.counterparty.io:4000/v2";
 const MEMPOOL = "https://mempool.space/api";
@@ -67,23 +68,26 @@ async function json(url) {
   }
 }
 
-/** Every MINTS send this address has made, confirmed and unconfirmed, per destination. */
-async function paidByChain(asset) {
-  const paid = new Map();
-  const add = (destination, quantity, txid, confirmed) => {
-    const prior = paid.get(destination) ?? { quantity: 0n, txids: new Set(), confirmed: true };
-    prior.quantity += BigInt(quantity);
-    prior.txids.add(txid);
-    prior.confirmed = prior.confirmed && confirmed;
-    paid.set(destination, prior);
-  };
+/** Read-only, and the same way reward-batch.mjs reads: see `query` there for why. */
+function query(statement) {
+  const out = execSync(`npx wrangler d1 execute ${DB} --remote --json --command "${statement}"`, {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return JSON.parse(out.slice(out.search(/^\[/m)))[0].results;
+}
+
+/** Every MINTS send this address has made, confirmed and unconfirmed. */
+async function sentOnChain(asset) {
+  const sends = [];
 
   let cursor = null;
   for (let page = 0; page < 30; page++) {
     const data = await json(`${CP}/addresses/${source}/sends?limit=1000${cursor ? `&cursor=${cursor}` : ""}`);
     for (const send of data.result ?? []) {
       if (send.source === source && send.asset === asset && send.status === "valid") {
-        add(send.destination, send.quantity, send.tx_hash, true);
+        sends.push({ destination: send.destination, quantity: send.quantity, txid: send.tx_hash });
       }
     }
     cursor = data.next_cursor;
@@ -98,22 +102,35 @@ async function paidByChain(asset) {
       // and asking only for "SEND" finds neither — a mistake made once already this week.
       if (event.event !== "ENHANCED_SEND" && event.event !== "MPMA_SEND") continue;
       const p = event.params ?? {};
-      if (p.source === source && p.asset === asset) add(p.destination, p.quantity, event.tx_hash, false);
+      if (p.source === source && p.asset === asset) {
+        sends.push({ destination: p.destination, quantity: p.quantity, txid: event.tx_hash });
+      }
     }
     cursor = data.next_cursor;
     if (!cursor) break;
   }
-  return paid;
+  return sends;
 }
 
 const sql = (value) => (value === null || value === undefined ? "NULL" : `'${String(value).replace(/'/g, "''")}'`);
 
 console.log(`batch ${batchId} — ${manifest.eligible_mints} mints, ${manifest.recipient_count} recipients`);
 console.log("reading the chain…");
-const paid = await paidByChain(manifest.asset);
+// Somebody paid in an earlier batch is paid again in this one, so those
+// transactions are set aside: only this batch's may count towards it.
+const ofOtherBatches = (rows) => rows.filter((row) => row.batch_id !== batchId);
+const paid = paymentsByAddress(
+  await sentOnChain(manifest.asset),
+  ofOtherBatches(query(BATCH_TRANSACTIONS_SQL)).map((t) => t.tx_hash),
+);
 
 /* Verify before writing anything. */
 const problems = [];
+const paidElsewhere = new Map(ofOtherBatches(query(PAID_MINTS_SQL)).map((m) => [m.mint_tx_hash, m.batch_id]));
+for (const mint of manifest.mints) {
+  const other = paidElsewhere.get(mint.tx_hash);
+  if (other) problems.push(`mint ${mint.tx_hash} was already paid in ${other}`);
+}
 for (const payout of manifest.payouts) {
   const actual = paid.get(payout.address)?.quantity ?? 0n;
   const expected = BigInt(payout.quantity);

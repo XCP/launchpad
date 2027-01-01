@@ -312,11 +312,13 @@ describe("production bottleneck fixes", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const { scanBurnReceives } = await import("#api/telegram/burns");
-    const scan = await scanBurnReceives(database.db);
+    // Nothing is being announced, and the supply is still counted.
+    const { announceLive } = await import("#api/telegram/live");
+    const env = { DB: database.db } as unknown as import("#api/env").Env;
+    expect(await announceLive(env, 979_240)).toEqual({ announced: 0, queued: 0 });
     expect(limitsSeen).toHaveLength(25);
     expect(limitsSeen.every((l) => l === 1000)).toBe(true);
-    expect(scan.announcements).toHaveLength(1);
+    expect(database.raw.prepare("SELECT value FROM chain_state WHERE key = 'telegram_burn_rescan_from_block'").get()).toBeUndefined();
     expect(
       database.raw.prepare("SELECT burned_quantity FROM launches WHERE asset = 'FEWGOODMAN'").get(),
     ).toEqual({ burned_quantity: "500" });

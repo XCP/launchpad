@@ -66,6 +66,26 @@ async function assetHasRealFairminter(asset: string): Promise<boolean> {
   }
 }
 
+/** Whether a launch of this asset is broadcast but not confirmed. Null when the node does not say. */
+async function assetIsLaunching(asset: string): Promise<boolean | null> {
+  try {
+    const res = await fetch(`${COUNTERPARTY_API_BASE}/mempool/events/NEW_FAIRMINTER?limit=500`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) {
+      await discard(res);
+      return null;
+    }
+    const data = (await res.json()) as { result?: { params?: { asset?: string } }[] };
+    return (data.result ?? []).some((event) => event.params?.asset === asset);
+  } catch {
+    return null;
+  }
+}
+
+const WRITE_KEY = /^[0-9a-f-]{36}$/;
+
 /** A CBOR-free, registry-agnostic pointer to the launch's inscription, for
  *  the JSON below. The id is the durable fact; the URLs are the convenience.
  *
@@ -114,10 +134,12 @@ async function fetchRealFairminter(
 /**
  * Stores a launch's image + enhanced-asset-info JSON, called from the create
  * flow before composing the fairminter (so the on-chain description URL
- * resolves from the first block). Freely (re)writable up until a real
- * fairminter exists for the asset — see assetHasRealFairminter — at which
- * point this route refuses and further edits go through PUT below instead,
- * gated by a signature from the asset's current owner.
+ * resolves from the first block). Anyone may write a name nobody is launching.
+ * From broadcast to confirmation only whoever wrote it last may, with the key
+ * that write returned; the inscription flow needs that second write. Once a
+ * real fairminter exists — see assetHasRealFairminter — this route refuses
+ * and further edits go through PUT below instead, gated by a signature from
+ * the asset's current owner.
  */
 /** The signature dialect the wallet declared, absent for BIP-322 (the XCP Wallet default), false when malformed. */
 function parseVerification(raw: FormDataEntryValue | null): ConnectionProof["verification"] | false {
@@ -196,6 +218,22 @@ export async function POST(request: Request) {
     );
   }
 
+  const givenKey = String(form.get("write_key") ?? "");
+  const writeKey = WRITE_KEY.test(givenKey) ? givenKey : crypto.randomUUID();
+  const writer = await sha256Hex(new TextEncoder().encode(writeKey).buffer as ArrayBuffer);
+  // The name is public from the moment the launch is broadcast. When the node
+  // cannot say, a name with nothing stored under it is still safe to write.
+  const launching = await assetIsLaunching(asset);
+  if (launching !== false) {
+    const stored = await bucket.head(`j/${asset}`);
+    if ((launching || stored) && stored?.customMetadata?.writer !== writer) {
+      return NextResponse.json(
+        { error: launching ? `${asset} is already launching` : "Counterparty is not responding. Try again." },
+        { status: launching ? 409 : 503 },
+      );
+    }
+  }
+
   const imageBytes = await image.arrayBuffer();
   const imageHash = await sha256Hex(imageBytes);
 
@@ -230,13 +268,14 @@ export async function POST(request: Request) {
   });
   await bucket.put(`j/${asset}`, json, {
     httpMetadata: { contentType: "application/json" },
+    customMetadata: { writer },
   });
   await purgeMetadataCache([
     `/j/${encodeURIComponent(asset)}.json`,
     `/i/${encodeURIComponent(asset)}`,
   ]);
 
-  return NextResponse.json({ json_url: metadataJsonUrl(asset) });
+  return NextResponse.json({ json_url: metadataJsonUrl(asset), write_key: writeKey });
 }
 
 const EDIT_MAX_AGE_SECONDS = 300;
